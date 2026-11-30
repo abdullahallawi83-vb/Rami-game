@@ -12,7 +12,9 @@
 :root{--bg:#FFFFFF;--panel:#F6F6F8;--line:#E8E8EC;--ink:#F4EFE6;--text:#1C1C22;--mute:#6E6E78;--amber:#FF2D55;--red:#FF2D55;--cw:80px;--ch:112px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+html{touch-action:none;-ms-touch-action:none;text-size-adjust:100%;-webkit-text-size-adjust:100%}
 body{position:fixed;inset:0;touch-action:none}
+button,input{touch-action:manipulation}
 button{font-family:inherit;font-size:17px;font-weight:700;border:0;border-radius:14px;height:52px;padding:0 18px;background:var(--amber);color:#FFFFFF;cursor:pointer}
 button.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line)}
 input{font-family:inherit;font-size:17px;height:52px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--text);padding:0 14px;width:100%;user-select:text;-webkit-user-select:text}
@@ -581,6 +583,14 @@ function endDrag(){
 // ---------- utils ----------
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function copy(t){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { $('#copy').textContent='تم النسخ'; setTimeout(()=>$('#copy').textContent='نسخ',1500); }).catch(() => prompt('انسخ الرابط:', t)); }
+
+// block zoom (double-tap, pinch) — iOS ignores user-scalable=no
+document.addEventListener('gesturestart', e => e.preventDefault(), {passive:false});
+document.addEventListener('gesturechange', e => e.preventDefault(), {passive:false});
+document.addEventListener('dblclick', e => e.preventDefault(), {passive:false});
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, {passive:false});
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => { const n = Date.now(); if (n - lastTouchEnd < 350 && !e.target.closest('input,button,a')) e.preventDefault(); lastTouchEnd = n; }, {passive:false});
 
 // resume as host after refresh
 if (roomCode) { try { const sv = JSON.parse(localStorage.getItem('rami-host-' + roomCode) || 'null'); if (sv && sv.hostId === myId) resumeHost(sv); } catch(e){ console.error(e); } }
