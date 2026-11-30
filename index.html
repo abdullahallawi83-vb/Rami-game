@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#FFFFFF">
-<title>رمي — لعبة بطاقات جماعية</title>
+<title>طمع — لعبة بطاقات جماعية</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
@@ -151,7 +151,7 @@ h1{font-weight:700;letter-spacing:-.5px}
 
 <div id="landing" class="panel">
   <div class="box">
-    <h1>رمي</h1>
+    <h1>طمع</h1>
     <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.<br><b style="color:var(--amber)">الخدعة:</b> إذا عندك تطابق، خذ الكومة الآن… أو اطمع وانتظرها تكبر، لكن قد يسبقك غيرك.</div>
     <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
     <button id="go">أنشئ غرفة</button>
@@ -550,7 +550,7 @@ function render(){
     $('#code').textContent = state.code;
     const url = location.origin + location.pathname + '?room=' + state.code + '&b=' + (state.broker||0);
     $('#link').textContent = url;
-    $('#share').onclick = () => navigator.share ? navigator.share({title:'رمي', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
+    $('#share').onclick = () => navigator.share ? navigator.share({title:'طمع', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
     $('#copy').onclick = () => copy(url);
     $('#plist').innerHTML = state.players.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div>${esc(p.name)}${p.id===state.hostId?' · المضيف':''}${p.id===myId?' (أنت)':''}</div></div>`).join('');
     $('#hostCtl').hidden = !host; $('#waitMsg').hidden = host;
@@ -684,7 +684,7 @@ function rivalsHTML(){
 }
 function shareResult(){
   const nm = id => (P(id)||{}).name || '';
-  const lines = ['رمي — نتيجة الجولة'];
+  const lines = ['طمع — نتيجة الجولة'];
   (state.titles||[]).forEach(t => lines.push(t.t + ': ' + nm(t.id) + ' (' + t.d + ')'));
   lines.push('النقاط: ' + state.players.slice().sort((a,b)=>b.score-a.score).map(p => p.name + ' ' + p.score).join(' · '));
   lines.push('تحداني: ' + location.origin + location.pathname);
