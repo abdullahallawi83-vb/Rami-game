@@ -99,6 +99,12 @@ h1{margin:0;font-size:44px;line-height:1}
 #rivals:empty{display:none}
 #rivals .rv{display:flex;justify-content:space-between;font-size:13px;padding:8px 12px;border:1px solid var(--line);border-radius:12px}
 #rivals .rv b{color:var(--amber)}
+#opts[hidden]{display:none}
+.optrow{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.seg{display:flex;background:var(--panel);border-radius:999px;padding:3px;gap:2px}
+.seg button{height:34px;min-width:44px;padding:0 10px;font-size:14px;border-radius:999px;background:transparent;color:var(--text);box-shadow:none;font-weight:600}
+.seg button.on{background:var(--amber);color:#fff;box-shadow:0 4px 10px rgba(255,45,85,.25)}
+.seg button:disabled{opacity:1}
 /* ---- minimal soft theme ---- */
 :root{--line:#EFEFF2;--panel:#F7F7F9}
 button{height:50px;border-radius:999px;font-weight:600;box-shadow:0 6px 18px rgba(255,45,85,.22)}
@@ -162,6 +168,11 @@ h1{font-weight:700;letter-spacing:-.5px}
       <div class="row"><button id="share">مشاركة الرابط</button><button class="ghost" id="copy">نسخ</button></div>
     </div>
     <div class="plist" id="plist"></div>
+    <div id="opts" class="box" style="gap:10px">
+      <div class="optrow"><span>البطاقات الكلية</span><div class="seg" id="segDeck"></div></div>
+      <div class="optrow"><span>البطاقات في اليد</span><div class="seg" id="segHand"></div></div>
+    </div>
+    <div class="mute" id="duoNote" hidden>اللعب الثنائي: 32 بطاقة و5 في يد كل لاعب.</div>
     <div id="hostCtl" class="box" style="gap:8px">
       <button id="start">ابدأ اللعب</button>
       <button class="ghost" id="bot">أضف لاعباً آلياً (للتجربة)</button>
@@ -348,8 +359,11 @@ function newRound(){
   state.catIdx = ci;
   const cat = CATS[ci];
   const active = state.players.filter(p => !p.off);
-  const nTypes = Math.min(cat.items.length, Math.max(8, active.length * 2));   // 8 cards per player, at least 32 in the deck
-  state.handSize = active.length <= 2 ? 5 : 4;
+  const duo = active.length <= 2;                                                // 2 players: fixed 32 cards, 5 in hand
+  state.handSize = duo ? 5 : (state.hand || 4);
+  const want = duo ? 8 : (state.deck || 32) / 4;
+  const need = Math.ceil((active.length * state.handSize + 4) / 4);               // always leave a reserve
+  const nTypes = Math.min(cat.items.length, Math.max(want, need));
   const labels = shuffle(cat.items.slice()).slice(0, nTypes);
   state.cards = {}; const ids = [];
   labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t % COLORS.length], cat:cat.name}; ids.push(id); } });
@@ -424,6 +438,7 @@ function handle(pid, m){
       if (p){ if (state.phase==='lobby' || state.phase==='end'){ p.off = false; p.wait = false; } else if (p.off) p.wait = true; }
       else { addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); const q = P(pid); if (q && state.phase!=='lobby' && state.phase!=='end'){ q.off = true; q.wait = true; } }
       break;
+    case 'opts': if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end')){ if ([24,32,40,48].includes(+m.deck)) state.deck = +m.deck; if ([4,5,6].includes(+m.hand)) state.hand = +m.hand; } break;
     case 'bot': if (pid===state.hostId && state.phase==='lobby' && state.players.length<6) addPlayer('bot'+Date.now()+Math.random(), BOTNAMES[state.players.filter(x=>x.bot).length % BOTNAMES.length], true); break;
     case 'start': case 'again':
       if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
@@ -542,6 +557,14 @@ function render(){
     $('#start').disabled = state.players.length < 2;
     $('#start').textContent = state.players.length < 2 ? 'تحتاج لاعبين على الأقل' : `ابدأ اللعب (${state.players.length})`;
     $('#start').onclick = () => send({t:'start'});
+    const seg = (el, vals, cur, key, label) => {
+      el.innerHTML = vals.map(v => `<button class="${v===cur?'on':''}" data-v="${v}" ${host?'':'disabled'}>${label(v)}</button>`).join('');
+      if (host) el.querySelectorAll('button').forEach(b => b.onclick = () => send(Object.assign({t:'opts'}, {[key]: +b.dataset.v})));
+    };
+    seg($('#segDeck'), [24,32,40,48], state.deck || 32, 'deck', v => v);
+    seg($('#segHand'), [4,5,6], state.hand || 4, 'hand', v => v);
+    const duo = state.players.length <= 2;
+    $('#opts').hidden = duo; $('#duoNote').hidden = !duo;
     $('#bot').onclick = () => send({t:'bot'});
   }
 
