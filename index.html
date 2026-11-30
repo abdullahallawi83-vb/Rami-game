@@ -73,6 +73,33 @@ h1{margin:0;font-size:44px;line-height:1}
 #reserveLbl[hidden]{display:none}
 #pileSpot{position:fixed;z-index:0;border:2px dashed #DCDCE2;background:#F7F7F9;border-radius:14px;pointer-events:none;display:none}
 #hostnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 4px);left:0;right:0;text-align:center;font-size:10px;color:var(--mute);z-index:1;pointer-events:none}
+
+/* ---- minimal soft theme ---- */
+:root{--line:#EFEFF2;--panel:#F7F7F9}
+button{height:50px;border-radius:999px;font-weight:600;box-shadow:0 6px 18px rgba(255,45,85,.22)}
+button.ghost{background:transparent;border:1px solid var(--line);box-shadow:none}
+input{background:var(--panel);border:1px solid transparent}
+input:focus{outline:none;border-color:var(--amber);background:#fff}
+h1{font-weight:700;letter-spacing:-.5px}
+#landing h1{color:var(--amber);font-size:56px}
+.prow{background:#fff;border:1px solid var(--line);border-radius:16px}
+.link{border:1px solid var(--line);border-style:solid}
+#bar{gap:4px}
+.av{min-width:58px;border:0;padding:4px 6px 6px;position:relative}
+.av .dotc{width:30px;height:30px;font-size:13px;box-shadow:0 0 0 3px #fff,0 0 0 4px var(--line)}
+.av.turn{background:transparent}
+.av.turn .dotc{box-shadow:0 0 0 3px #fff,0 0 0 5px var(--amber)}
+.av.turn .nm{color:var(--amber);font-weight:700}
+#status{background:#fff;border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.05);color:var(--text)}
+#status.me{box-shadow:0 6px 18px rgba(255,45,85,.25)}
+#poolzone{background:var(--panel);border:0;border-radius:28px}
+#handzone{border:0;background:var(--panel);border-radius:28px}
+#pileSpot{border:0;background:var(--panel);border-radius:18px}
+#slap.go{background:rgba(255,45,85,.94);border:0;animation:none}
+#slap .big{font-weight:700;letter-spacing:-1px}
+#dice{background:rgba(255,255,255,.96)}
+#diceBox{border-radius:36px;box-shadow:0 14px 40px rgba(0,0,0,.08)}
+#diceBox.done{box-shadow:0 0 0 4px var(--amber),0 14px 40px rgba(255,45,85,.18)}
 </style>
 </head>
 <body>
