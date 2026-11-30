@@ -75,7 +75,7 @@ h1{margin:0;font-size:44px;line-height:1}
 <div id="landing" class="panel">
   <div class="box">
     <h1>رمي</h1>
-    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، وإذا تطابقت البطاقتان اضرب الشاشة أسرع من الجميع.</div>
+    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.</div>
     <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
     <button id="go">أنشئ غرفة</button>
     <div class="err" id="err"></div>
@@ -178,7 +178,7 @@ function createRoom(name){
 function resumeHost(saved){
   isHost = true; state = saved;
   if (state.phase === 'deal') state.phase = 'draw';
-  if (state.phase === 'slap' || state.phase === 'slapped') { state.phase = 'play'; }
+  if (state.phase === 'slap' || state.phase === 'slapped') { state.phase = 'play'; advance(); }
   hostConnect(state.broker || 0, startHostLoop, () => {});
   render();
 }
@@ -261,9 +261,12 @@ function handle(pid, m){
       const prev = state.table[state.table.length-1];
       state.table.push({id:m.id, tx:clamp01(m.tx), ty:clamp01(m.ty), rot:+m.rot||0, by:pid});
       if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
-        state.phase='slap'; state.slapAt=Date.now(); state.matchBy=pid;
+        // match: the player who completed it takes the whole pile
+        state.gain = state.table.length; p.score += state.gain;
+        state.table.forEach(c => state.won[c.id] = pid); state.table = [];
+        state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
         const at = state.slapAt;
-        setTimeout(() => { if (state.phase==='slap' && state.slapAt===at){ state.phase='play'; advance(); broadcast(); } }, 6000);
+        setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ state.phase='play'; advance(); broadcast(); } }, 2200);
       } else advance();
       break;
     }
@@ -376,8 +379,9 @@ function render(){
     if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else if (state.phase==='slapped'){
     const w = P(state.slapWinner);
-    sl.hidden=false; sl.className='done';
-    sl.innerHTML = `<div class="big" style="font-size:40px">${w?esc(w.name):''}</div><div class="sm">أخذ الكومة +${state.gain}</div>`;
+    sl.hidden=false; sl.className='go'; sl.style.pointerEvents='none';
+    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">${w?esc(w.name):''} أكمل التطابق</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
+    if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else sl.hidden = true;
 
   renderCards(me);
