@@ -271,7 +271,7 @@ function normalizePhase(){
   if (state.phase === 'deal') state.phase = 'draw';
   if (state.phase === 'draw') checkDrawDone();
   if (state.phase === 'reveal') resolveMatch();
-  if (state.phase === 'slap' || state.phase === 'slapped') startDice();
+  if (state.phase === 'slap' || state.phase === 'slapped'){ state.phase = 'play'; advance(); }
   else if (state.phase === 'dice'){ state.phase = 'play'; setTurn(state.diceTarget); if (!canPlay(state.players[state.turn])) advance(); }
 }
 function resumeHost(saved){
@@ -348,7 +348,7 @@ function resolveMatch(){
   state.table.forEach(c => state.won[c.id] = pid); state.table = [];
   state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
   const at = state.slapAt;
-  setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ startDice(); broadcast(); } }, 2000);
+  setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ state.phase='play'; advance(); broadcast(); } }, 2000);
 }
 function canPlay(p){ return !p.off && (p.hand.length > 0 || state.pool.length > 0); }
 function setTurn(i){
