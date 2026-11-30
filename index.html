@@ -88,6 +88,17 @@ h1{margin:0;font-size:44px;line-height:1}
 @keyframes beat{50%{transform:scale(1.18)}}
 .card.flip .face{animation:flipIn .38s cubic-bezier(.2,.8,.3,1.2)}
 @keyframes flipIn{from{transform:rotateY(90deg) scale(1.08)}to{transform:none}}
+#titles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ttl{background:var(--panel);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.ttl .tn{font-size:12px;color:var(--amber);font-weight:700}
+.ttl .who{font-size:16px;font-weight:700}
+.ttl .td{font-size:11px;color:var(--mute);line-height:1.4}
+.bar30{height:4px;border-radius:4px;background:var(--line);margin-top:4px;overflow:hidden}
+.bar30 i{display:block;height:100%;background:var(--amber)}
+#rivals{display:flex;flex-direction:column;gap:6px}
+#rivals:empty{display:none}
+#rivals .rv{display:flex;justify-content:space-between;font-size:13px;padding:8px 12px;border:1px solid var(--line);border-radius:12px}
+#rivals .rv b{color:var(--amber)}
 /* ---- minimal soft theme ---- */
 :root{--line:#EFEFF2;--panel:#F7F7F9}
 button{height:50px;border-radius:999px;font-weight:600;box-shadow:0 6px 18px rgba(255,45,85,.22)}
@@ -160,13 +171,15 @@ h1{font-weight:700;letter-spacing:-.5px}
   </div>
 </div>
 
-<div id="end" class="panel" hidden>
+<div id="end" class="panel" hidden style="justify-content:flex-start;overflow-y:auto;padding-top:40px">
   <div class="box">
     <div class="mute" id="endCat"></div>
-    <h1 style="font-size:36px" id="endTitle"></h1>
+    <h1 style="font-size:32px" id="endTitle"></h1>
+    <div id="titles"></div>
     <div class="plist" id="score"></div>
-    <button id="again">جولة جديدة</button>
-    <div class="mute" id="endWait" hidden>بانتظار المضيف لبدء جولة جديدة…</div>
+    <div id="rivals"></div>
+    <div class="row"><button id="again">الجولة التالية</button><button class="ghost" id="shareRes">شارك</button></div>
+    <div class="mute" id="endWait" hidden>بانتظار المضيف…</div>
   </div>
 </div>
 
@@ -186,6 +199,7 @@ const CATS = [
   {name:'أجهزة', items:['موبايل','لابتوب','سماعة','كاميرا','ساعة ذكية','بلايستيشن','شاحن','راوتر','طابعة','تابلت','ريموت','درون']},
   {name:'مشروبات', items:['شاي','قهوة','لبن','عصير','شنينة','نومي بصرة','كولا','حليب','كركديه','زهورات','ليمون','دارسين']},
 ];
+const TARGET = 30, DECISIVE_AT = 20;
 const BOTNAMES = ['بوت علي','بوت زهراء','بوت حسن','بوت مريم','بوت كرار'];
 
 const $ = s => document.querySelector(s);
@@ -325,6 +339,10 @@ function addPlayer(id, name, bot){
 function newRound(){
   const now = Date.now();
   state.players.forEach(p => { if (p.bot || p.id === myId || now - (seen[p.id]||0) < 12000){ p.off = false; p.wait = false; } });
+  if (state.matchOver){ state.players.forEach(p => p.score = 0); state.matchOver = false; state.matchWinner = null; state.matchNo = (state.matchNo||1) + 1; }
+  state.players.forEach(p => { p.rs = 0; p.best = 0; p.matches = 0; p.greedLost = 0; p.greedWon = 0; });
+  state.greed = {}; state.titles = []; state.roundWinner = null;
+  state.decisive = state.players.some(p => p.score >= DECISIVE_AT);
   state.round++;
   let ci; do { ci = Math.floor(Math.random()*CATS.length); } while (CATS.length>1 && ci===state.catIdx);
   state.catIdx = ci;
@@ -342,9 +360,30 @@ function newRound(){
   setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
 }
 function lim(p){ return 4; }
+function endRound(){
+  if (state.phase === 'end') return;
+  state.phase = 'end';
+  const ps = state.players.filter(p => !p.bot || true).filter(p => p.rs !== undefined);
+  const maxBy = (k) => { let b = null; ps.forEach(p => { if ((p[k]||0) > 0 && (!b || p[k] > b[k])) b = p; }); return b; };
+  const T = [];
+  const hunter = maxBy('best');     if (hunter) T.push({k:'hunter', t:'الصياد', id:hunter.id, d:'أخذ كومة من ' + hunter.best + ' بطاقات'});
+  const greedy = maxBy('greedLost'); if (greedy) T.push({k:'greedy', t:'الطمّاع', id:greedy.id, d:'طمع فخسر ' + greedy.greedLost + ' نقطة لغيره'});
+  const gambler = maxBy('greedWon'); if (gambler) T.push({k:'gambler', t:'المقامر الرابح', id:gambler.id, d:'انتظر الكومة تكبر وأخذ ' + gambler.greedWon + ' نقطة'});
+  const unlucky = ps.filter(p => !p.off && !(p.matches > 0));
+  if (unlucky.length && unlucky.length < ps.filter(p=>!p.off).length) T.push({k:'unlucky', t:'المنحوس', id:unlucky[0].id, extra:unlucky.slice(1).map(p=>p.id), d:'ولا تطابق واحد'});
+  state.titles = T;
+  const top = ps.slice().sort((a,b) => (b.rs||0) - (a.rs||0));
+  state.roundWinner = top[0] && (top[0].rs||0) > 0 && (!top[1] || top[0].rs > (top[1].rs||0)) ? top[0].id : null;
+  const lead = state.players.slice().sort((a,b) => b.score - a.score);
+  if (lead[0] && lead[0].score >= TARGET && (!lead[1] || lead[0].score > lead[1].score)){ state.matchOver = true; state.matchWinner = lead[0].id; }
+}
 function resolveMatch(){
   const pid = state.pendingBy, p = P(pid);
-  state.gain = state.table.length; if (p) p.score += state.gain;
+  const size = state.table.length;
+  state.gain = size * (state.decisive ? 2 : 1);
+  if (p){ p.score += state.gain; p.rs = (p.rs||0) + state.gain; p.matches = (p.matches||0) + 1; p.best = Math.max(p.best||0, size); }
+  for (const g in (state.greed||{})){ const q = P(g); if (!q) continue; if (g === pid) q.greedWon = (q.greedWon||0) + state.gain; else q.greedLost = (q.greedLost||0) + state.gain; }
+  state.greed = {};
   state.table.forEach(c => state.won[c.id] = pid); state.table = [];
   state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
   const at = state.slapAt;
@@ -364,12 +403,12 @@ function checkDrawDone(){
 function advance(){
   const n = state.players.length;
   for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; if (canPlay(state.players[i])) { setTurn(i); return; } }
-  state.phase = 'end';
+  endRound();
 }
 function startDice(first){
   state.diceFirst = !!first;
   const c = state.players.map((p,i) => i).filter(i => canPlay(state.players[i]));
-  if (!c.length) { state.phase = 'end'; return; }
+  if (!c.length) { endRound(); return; }
   state.diceTarget = pick(c); state.diceAt = Date.now(); state.phase = 'dice';
   const at = state.diceAt;
   setTimeout(() => { if (state.phase==='dice' && state.diceAt===at){ state.phase='play'; setTurn(state.diceTarget); if (!canPlay(state.players[state.turn])) advance(); broadcast(); } }, 3200);
@@ -400,8 +439,12 @@ function handle(pid, m){
     }
     case 'throw': {
       if (state.phase!=='play' || !p || state.players[state.turn]!==p || state.refill===pid || !p.hand.includes(m.id)) break;
-      p.hand = p.hand.filter(x => x!==m.id);
       const prev = state.table[state.table.length-1];
+      if (prev){
+        const pt = state.cards[prev.id].type;
+        if (state.cards[m.id].type !== pt && p.hand.some(id => state.cards[id].type === pt)){ state.greed = state.greed || {}; state.greed[pid] = true; }
+      }
+      p.hand = p.hand.filter(x => x!==m.id);
       state.table.push({id:m.id, dx:rnd(-10,10), dy:rnd(-8,8), rot:Math.max(-25,Math.min(25,+m.rot||0)), by:pid});
       if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
         // match: let everyone watch the card flip first, then the thrower collects the pile
@@ -442,7 +485,7 @@ function hostTick(){
     if (!p.off && now - t > 12000){ dropPlayer(p); changed = true; }
     else if (p.off && now - t < 7000 && !p.wait){ p.wait = true; changed = true; }
   }
-  if (['draw','play','dice','slapped','reveal'].includes(state.phase) && state.players.filter(p => !p.off).length < 2){ state.phase = 'end'; changed = true; }
+  if (['draw','play','dice','slapped','reveal'].includes(state.phase) && state.players.filter(p => !p.off).length < 2){ endRound(); changed = true; }
   if (changed || now - lastBcast > 3000) broadcast();
   botTick();
 }
@@ -504,12 +547,18 @@ function render(){
   // end
   $('#end').hidden = state.phase!=='end';
   if (state.phase==='end'){
+    recordRivals();
+    const nm = id => { const p = P(id); return p ? esc(p.name) : ''; };
     const ranked = state.players.slice().sort((a,b) => b.score-a.score);
-    $('#endCat').textContent = 'نهاية جولة ' + (CATS[state.catIdx]||{}).name;
-    $('#endTitle').textContent = 'الفائز: ' + ranked[0].name;
-    $('#score').innerHTML = ranked.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0])}</div><div style="flex:1">${esc(p.name)}</div><b>${p.score}</b></div>`).join('');
+    $('#endCat').textContent = (state.decisive ? 'جولة الحسم ×2 · ' : '') + 'نهاية جولة ' + ((CATS[state.catIdx]||{}).name||'') + ' · المباراة حتى ' + TARGET;
+    $('#endTitle').textContent = state.matchOver ? ('بطل المباراة: ' + (P(state.matchWinner)||{}).name) : (state.roundWinner ? 'فاز بالجولة: ' + (P(state.roundWinner)||{}).name : 'تعادل في الجولة');
+    $('#titles').innerHTML = (state.titles||[]).map(t => `<div class="ttl"><span class="tn">${t.t}</span><span class="who">${nm(t.id)}${(t.extra||[]).length?' +'+t.extra.length:''}</span><span class="td">${esc(t.d)}</span></div>`).join('');
+    $('#score').innerHTML = ranked.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0])}</div><div style="flex:1"><div>${esc(p.name)}${p.id===myId?' (أنت)':''} <span class="mute" style="font-size:12px">+${p.rs||0}</span></div><div class="bar30"><i style="width:${Math.min(100, p.score/TARGET*100)}%"></i></div></div><b>${p.score}</b></div>`).join('');
+    $('#rivals').innerHTML = rivalsHTML();
     $('#again').hidden = !host; $('#endWait').hidden = host;
+    $('#again').textContent = state.matchOver ? 'مباراة جديدة' : (state.players.some(p => p.score >= DECISIVE_AT) ? 'جولة الحسم ×2' : 'الجولة التالية');
     $('#again').onclick = () => send({t:'again'});
+    $('#shareRes').onclick = shareResult;
   }
 
   // bar
@@ -556,7 +605,7 @@ function render(){
   } else if (state.phase==='slapped'){
     const w = P(state.slapWinner);
     sl.hidden=false; sl.className='go'; sl.style.pointerEvents='none';
-    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">${w?esc(w.name):''} أكمل التطابق</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
+    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">${w?esc(w.name):''} أكمل التطابق</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}${state.decisive?' (×2)':''}</div>`;
     if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else sl.hidden = true;
 
@@ -587,6 +636,37 @@ function render(){
   renderCards(me);
 }
 let turnKey = '', turnLocal = 0, lastStake = 0;
+function loadRiv(){ try { return JSON.parse(localStorage.getItem('rami-rivals')||'{}'); } catch(e){ return {}; } }
+function recordRivals(){
+  const key = state.code + ':' + (state.matchNo||1) + ':' + state.round;
+  if (localStorage.getItem('rami-rec') === key) return;
+  localStorage.setItem('rami-rec', key);
+  const me = P(myId); if (!me || me.off) return;
+  const R = loadRiv();
+  const others = state.players.filter(p => p.id !== myId && !p.bot && !p.off);
+  const bump = (o, f) => { const r = R[o.id] || (R[o.id] = {name:o.name, w:0, l:0, mw:0, ml:0}); r.name = o.name; r[f]++; };
+  if (state.roundWinner === myId) others.forEach(o => bump(o, 'w'));
+  else if (state.roundWinner){ const o = others.find(x => x.id === state.roundWinner); if (o) bump(o, 'l'); }
+  if (state.matchOver){
+    if (state.matchWinner === myId) others.forEach(o => bump(o, 'mw'));
+    else { const o = others.find(x => x.id === state.matchWinner); if (o) bump(o, 'ml'); }
+  }
+  localStorage.setItem('rami-rivals', JSON.stringify(R));
+}
+function rivalsHTML(){
+  const R = loadRiv();
+  return state.players.filter(p => p.id !== myId && !p.bot && R[p.id]).map(p => { const r = R[p.id];
+    return `<div class="rv"><span>أنت <b>${r.w}</b> · ${esc(p.name)} <b>${r.l}</b> <span class="mute">جولات</span></span>${(r.mw||r.ml)?`<span>أنت <b>${r.mw}</b> · ${esc(p.name)} <b>${r.ml}</b> <span class="mute">مباريات</span></span>`:''}</div>`; }).join('');
+}
+function shareResult(){
+  const nm = id => (P(id)||{}).name || '';
+  const lines = ['رمي — نتيجة الجولة'];
+  (state.titles||[]).forEach(t => lines.push(t.t + ': ' + nm(t.id) + ' (' + t.d + ')'));
+  lines.push('النقاط: ' + state.players.slice().sort((a,b)=>b.score-a.score).map(p => p.name + ' ' + p.score).join(' · '));
+  lines.push('تحداني: ' + location.origin + location.pathname);
+  const text = lines.join('\n');
+  if (navigator.share) navigator.share({text}).catch(()=>{}); else (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { $('#shareRes').textContent = 'تم النسخ'; setTimeout(() => $('#shareRes').textContent = 'شارك', 1500); }).catch(() => prompt('انسخ:', text));
+}
 const revealAt = {}, revealed = new Set();
 setInterval(() => {
   const tm = $('#timer'), on = state && state.phase==='play' && !state.players.every(p=>p.bot||p.off);
@@ -598,7 +678,7 @@ let lastDice = 0, diceTimer = null;
 function rollDice(){
   const cands = state.players.filter(p => canPlay(p));
   const target = state.players[state.diceTarget];
-  $('#diceTitle').textContent = state.diceFirst ? 'النرد يختار من يبدأ' : 'النرد يختار اللاعب القادم';
+  $('#diceTitle').textContent = (state.decisive ? 'جولة الحسم — النقاط ×2 · ' : '') + (state.diceFirst ? 'النرد يختار من يبدأ' : 'النرد يختار اللاعب القادم');
   $('#diceSub').textContent = ''; $('#diceBox').className = 'roll';
   const show = p => { $('#diceDot').style.background = p.color; $('#diceDot').textContent = p.name[0]||'?'; $('#diceName').textContent = p.name; };
   clearTimeout(diceTimer);
