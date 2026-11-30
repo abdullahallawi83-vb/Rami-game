@@ -74,6 +74,14 @@ h1{margin:0;font-size:44px;line-height:1}
 #pileSpot{position:fixed;z-index:0;border:2px dashed #DCDCE2;background:#F7F7F9;border-radius:14px;pointer-events:none;display:none}
 #hostnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 4px);left:0;right:0;text-align:center;font-size:10px;color:var(--mute);z-index:1;pointer-events:none}
 
+.card.joker .face{background:#FFF1F4}
+.card.joker .face b{color:#FF2D55;font-size:calc(var(--cw) * .27)}
+.card.joker .face .tag:empty::after{content:'يطابق أي بطاقة';color:#FF2D55}
+#timer{position:fixed;left:50%;transform:translateX(-50%);width:120px;height:4px;border-radius:4px;background:var(--line);z-index:1400;overflow:hidden;display:none}
+#timer i{display:block;height:100%;width:100%;background:var(--amber);transform-origin:right;transition:transform .25s linear}
+#net{position:fixed;top:calc(env(safe-area-inset-top) + 70px);left:50%;transform:translateX(-50%);background:#1C1C22;color:#fff;font-size:12px;padding:6px 12px;border-radius:999px;z-index:2800}
+#net[hidden]{display:none}
+.av.off{opacity:.35}
 /* ---- minimal soft theme ---- */
 :root{--line:#EFEFF2;--panel:#F7F7F9}
 button{height:50px;border-radius:999px;font-weight:600;box-shadow:0 6px 18px rgba(255,45,85,.22)}
@@ -112,13 +120,15 @@ h1{font-weight:700;letter-spacing:-.5px}
 <div id="slap" hidden></div>
 <div id="dice" hidden><div class="mute" id="diceTitle"></div><div id="diceBox"><div class="dotc" id="diceDot"></div><div id="diceName"></div></div><div class="sm" id="diceSub"></div></div>
 <div id="reserveLbl" hidden></div>
+<div id="timer"><i></i></div>
+<div id="net" hidden>إعادة الاتصال…</div>
 <div id="pileSpot"></div>
 <div id="hostnote" hidden>أنت المضيف — لا تغلق هذه الصفحة</div>
 
 <div id="landing" class="panel">
   <div class="box">
     <h1>رمي</h1>
-    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.</div>
+    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها. وفي كل جولة جوكر واحد يطابق أي بطاقة.</div>
     <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
     <button id="go">أنشئ غرفة</button>
     <div class="err" id="err"></div>
@@ -195,66 +205,107 @@ $('#go').onclick = () => {
 };
 function fail(msg){ $('#landing').hidden=false; $('#err').textContent=msg; $('#go').disabled=false; $('#go').textContent = roomCode ? 'إعادة المحاولة' : 'أنشئ غرفة'; }
 
-// ---------- networking (MQTT relay: room survives host backgrounding/refresh) ----------
+// ---------- networking (MQTT relay, heartbeats, host migration) ----------
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
 const NS = 'rami-game-v2/';
-let client = null, base = '', botTimer = null;
-const MQ = {reconnectPeriod:1500, connectTimeout:7000, clean:true, keepalive:20};
+let client = null, base = '', hostTimer = null, myName = '';
+let lastStateAt = 0, connectedAt = 0, verifying = false, lastBcast = 0;
+const seen = {};                       // host-side: last time each player was heard from
+const MQ = {reconnectPeriod:1500, connectTimeout:7000, clean:true, keepalive:15};
 function newClient(i){ return mqtt.connect(BROKERS[i], Object.assign({clientId:'rami_'+myId+'_'+Math.random().toString(36).slice(2,6)}, MQ)); }
-function startHostLoop(){ if (!botTimer) botTimer = setInterval(botTick, 600); }
-function hostConnect(i, onFirst, onFail){
-  base = NS + state.code;
-  client = newClient(i);
+
+function connectRoom(code, bi, onFail){
+  base = NS + code;
+  client = newClient(bi);
   let first = true;
-  const t = setTimeout(() => { if (first){ client.end(true); onFail(); } }, 9000);
+  const t = setTimeout(() => { if (first && onFail){ client.end(true); onFail(); } }, 9000);
   client.on('connect', () => {
-    clearTimeout(t);
-    client.subscribe(base + '/act', {qos:1});
-    if (first){ first = false; onFirst(); }
-    broadcast();
+    clearTimeout(t); first = false; connectedAt = Date.now();
+    client.subscribe([base + '/state', base + '/act'], {qos:1});
+    if (isHost){
+      // after (re)connecting, listen briefly: another player may have taken over hosting
+      verifying = true;
+      setTimeout(() => { verifying = false; if (isHost) broadcast(); }, 1500);
+    } else pub({t:'join', name:myName});
   });
-  client.on('message', (tp, buf) => { if (tp === base + '/act') { try { const m = JSON.parse(buf.toString()); handle(m.from, m); } catch(e){} } });
+  client.on('message', (tp, buf) => {
+    let m; try { m = JSON.parse(buf.toString()); } catch(e){ return; }
+    if (tp === base + '/act'){ if (isHost && !verifying && state) handle(m.from, m); return; }
+    if (tp !== base + '/state' || !m || !m.players) return;
+    lastStateAt = Date.now();
+    if (isHost){
+      if (m.hostId !== myId && ((m.seq||0) > (state.seq||0) || ((m.seq||0) === (state.seq||0) && m.hostId < myId))){
+        isHost = false; state = m; render();          // someone else hosts now → become a player
+      }
+      return;
+    }
+    state = m;
+    if (!P(myId)) pub({t:'join', name:myName});
+    render();
+  });
 }
+function startHost(){ if (!hostTimer) hostTimer = setInterval(hostTick, 500); }
 function createRoom(name){
   const code = Math.random().toString(36).slice(2,7).toUpperCase();
   isHost = true;
-  state = {code, hostId:myId, broker:0, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, turnAt:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
+  state = {code, hostId:myId, seq:0, broker:0, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, turnAt:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
   addPlayer(myId, name, false);
   (function tryB(i){
     if (i >= BROKERS.length){ state = null; isHost = false; return fail('تعذّر الاتصال بالخادم. تأكد من الإنترنت وحاول مجدداً.'); }
     state.broker = i;
-    hostConnect(i, () => { history.replaceState(null, '', '?room=' + code + '&b=' + i); startHostLoop(); }, () => tryB(i+1));
+    connectRoom(code, i, () => tryB(i+1));
+    history.replaceState(null, '', '?room=' + code + '&b=' + i);
+    startHost();
   })(0);
 }
-function resumeHost(saved){
-  isHost = true; state = saved;
+function normalizePhase(){
+  // timers die with the old host — move any timed phase forward
+  state.turnAt = Date.now();
   if (state.phase === 'deal') state.phase = 'draw';
-  if (state.phase === 'slap' || state.phase === 'slapped') { state.phase = 'play'; advance(); }
-  if (state.phase === 'dice') { state.phase = 'play'; setTurn(state.diceTarget); }
-  hostConnect(state.broker || 0, startHostLoop, () => {});
-  render();
+  if (state.phase === 'draw') checkDrawDone();
+  if (state.phase === 'slap' || state.phase === 'slapped') startDice();
+  else if (state.phase === 'dice'){ state.phase = 'play'; setTurn(state.diceTarget); if (!canPlay(state.players[state.turn])) advance(); }
+}
+function resumeHost(saved){
+  isHost = true; state = saved; myName = (P(myId)||{}).name || myName;
+  state.players.forEach(p => seen[p.id] = Date.now());
+  normalizePhase();
+  connectRoom(state.code, state.broker || 0, null);
+  startHost(); render();
+}
+function takeOver(){
+  isHost = true;
+  const old = P(state.hostId);
+  state.hostId = myId; state.seq = (state.seq||0) + 1000;
+  state.players.forEach(p => seen[p.id] = Date.now());
+  if (old) dropPlayer(old);
+  normalizePhase();
+  startHost(); broadcast();
 }
 function joinRoom(code, name){
-  base = NS + code;
-  client = newClient(brokerIdx);
-  const t = setTimeout(() => { if (!state) fail('لم يتم العثور على الغرفة. تأكد من الرابط وأن المضيف أنشأ الغرفة.'); }, 12000);
-  client.on('connect', () => { client.subscribe(base + '/state', {qos:1}); pub({t:'join', name}); });
-  client.on('message', (tp, buf) => {
-    if (tp !== base + '/state') return;
-    let s; try { s = JSON.parse(buf.toString()); } catch(e){ return; }
-    if (!s || !s.players) return;
-    clearTimeout(t); state = s;
-    if (!P(myId) && s.phase === 'lobby') pub({t:'join', name});
-    render();
-  });
+  myName = name;
+  connectRoom(code, brokerIdx, null);
+  setTimeout(() => { if (!state) fail('لم يتم العثور على الغرفة. تأكد من الرابط وأن المضيف أنشأ الغرفة.'); }, 12000);
 }
-function pub(m){ if (client) client.publish(base + '/act', JSON.stringify(Object.assign({}, m, {from:myId})), {qos:1}); }
+function pub(m){ if (client && client.connected) client.publish(base + '/act', JSON.stringify(Object.assign({}, m, {from:myId})), {qos:1}); }
 function send(m){ if (isHost) handle(myId, m); else pub(m); }
 function broadcast(){
+  state.seq = (state.seq||0) + 1; lastBcast = Date.now();
+  state.savedAt = Date.now();
   try { localStorage.setItem('rami-host-' + state.code, JSON.stringify(state)); } catch(e){}
-  if (client && client.connected) client.publish(base + '/state', JSON.stringify(state), {qos:1, retain:true});
+  if (client && client.connected && !verifying) client.publish(base + '/state', JSON.stringify(state), {qos:1, retain:true});
   render();
 }
+// player side: heartbeat + watch for a dead host
+setInterval(() => {
+  if (!state || isHost || !client) return;
+  if (client.connected) pub({t:'hb'});
+  const now = Date.now();
+  if (!client.connected || now - connectedAt < 5000) return;
+  const elig = state.players.filter(p => !p.bot && !p.off && p.id !== state.hostId).map(p => p.id);
+  const rank = elig.indexOf(myId);
+  if (rank >= 0 && now - lastStateAt > 10000 + rank*6000) takeOver();
+}, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) client.reconnect(); });
 
 // ---------- host logic ----------
@@ -263,13 +314,9 @@ function addPlayer(id, name, bot){
   if (state.players.length >= 6) return;
   state.players.push({id, name, bot, hand:[], score:0, color:COLORS[state.players.length % COLORS.length], off:false});
 }
-function leave(id){
-  const p = P(id); if (!p) return;
-  if (state.phase === 'lobby') state.players = state.players.filter(x => x.id !== id);
-  else { p.off = true; p.hand = []; if (state.phase==='play' && state.players[state.turn]===p) advance(); checkDrawDone(); }
-  broadcast();
-}
 function newRound(){
+  const now = Date.now();
+  state.players.forEach(p => { if (p.bot || p.id === myId || now - (seen[p.id]||0) < 12000){ p.off = false; p.wait = false; } });
   state.round++;
   let ci; do { ci = Math.floor(Math.random()*CATS.length); } while (CATS.length>1 && ci===state.catIdx);
   state.catIdx = ci;
@@ -279,6 +326,7 @@ function newRound(){
   const labels = shuffle(cat.items.slice()).slice(0, nTypes);
   state.cards = {}; const ids = [];
   labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t % COLORS.length], cat:cat.name}; ids.push(id); } });
+  const jid = 'r'+state.round+'joker'; state.cards[jid] = {id:jid, type:-1, joker:true, label:'جوكر', color:'#FF2D55', cat:'بطاقة خاصة'}; ids.push(jid);
   shuffle(ids);
   state.pool = ids.map(id => ({id, tx:Math.random(), ty:Math.random(), rot:rnd(-28,28)}));
   state.table = []; state.won = {}; state.slapWinner = null; state.refill = null;
@@ -286,6 +334,7 @@ function newRound(){
   state.phase = 'deal';
   setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
 }
+function lim(p){ return 4 + (p && p.hand.some(id => state.cards[id] && state.cards[id].joker) ? 1 : 0); }
 function canPlay(p){ return !p.off && (p.hand.length > 0 || state.pool.length > 0); }
 function setTurn(i){
   state.turn = i; state.turnAt = Date.now();
@@ -295,7 +344,7 @@ function setTurn(i){
 function checkDrawDone(){
   if (state.phase !== 'draw') return;
   const active = state.players.filter(p => !p.off);
-  if (active.every(p => p.hand.length >= 4) || state.pool.length === 0) startDice(true);
+  if (active.every(p => p.hand.length >= lim(p)) || state.pool.length === 0) startDice(true);
 }
 function advance(){
   const n = state.players.length;
@@ -308,25 +357,30 @@ function startDice(first){
   if (!c.length) { state.phase = 'end'; return; }
   state.diceTarget = pick(c); state.diceAt = Date.now(); state.phase = 'dice';
   const at = state.diceAt;
-  setTimeout(() => { if (state.phase==='dice' && state.diceAt===at){ state.phase='play'; setTurn(state.diceTarget); broadcast(); } }, 3200);
+  setTimeout(() => { if (state.phase==='dice' && state.diceAt===at){ state.phase='play'; setTurn(state.diceTarget); if (!canPlay(state.players[state.turn])) advance(); broadcast(); } }, 3200);
 }
 function handle(pid, m){
   if (!state) return;
+  seen[pid] = Date.now();
   const p = P(pid);
   switch (m.t) {
-    case 'join': if (p) { p.off = false; } else if (state.phase==='lobby') addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); break;
+    case 'hb': return;
+    case 'join':
+      if (p){ if (state.phase==='lobby' || state.phase==='end'){ p.off = false; p.wait = false; } else if (p.off) p.wait = true; }
+      else { addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); const q = P(pid); if (q && state.phase!=='lobby' && state.phase!=='end'){ q.off = true; q.wait = true; } }
+      break;
     case 'bot': if (pid===state.hostId && state.phase==='lobby' && state.players.length<6) addPlayer('bot'+Date.now()+Math.random(), BOTNAMES[state.players.filter(x=>x.bot).length % BOTNAMES.length], true); break;
     case 'start': case 'again':
       if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
     case 'claim': {
       if (!p) break;
-      const drawing = state.phase==='draw' && p.hand.length<4;
-      const refilling = state.phase==='play' && state.refill===pid && p.hand.length<4;
+      const drawing = state.phase==='draw' && p.hand.length<lim(p);
+      const refilling = state.phase==='play' && state.refill===pid && p.hand.length<lim(p);
       if (!drawing && !refilling) break;
       const i = state.pool.findIndex(c => c.id===m.id); if (i<0) break;
       state.pool.splice(i,1); p.hand.push(m.id);
       if (drawing) checkDrawDone();
-      if (refilling && (p.hand.length>=4 || !state.pool.length)) { state.refill = null; state.turnAt = Date.now(); }
+      if (refilling && (p.hand.length>=lim(p) || !state.pool.length)) { state.refill = null; state.turnAt = Date.now(); }
       break;
     }
     case 'throw': {
@@ -334,7 +388,9 @@ function handle(pid, m){
       p.hand = p.hand.filter(x => x!==m.id);
       const prev = state.table[state.table.length-1];
       state.table.push({id:m.id, dx:rnd(-10,10), dy:rnd(-8,8), rot:Math.max(-25,Math.min(25,+m.rot||0)), by:pid});
-      if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
+      const jk = state.cards[m.id].joker || (prev && state.cards[prev.id].joker);
+      if (prev && (jk || state.cards[prev.id].type === state.cards[m.id].type)) {
+        state.jokerHit = !!jk;
         // match with the last card: thrower collects the whole pile
         state.gain = state.table.length; p.score += state.gain;
         state.table.forEach(c => state.won[c.id] = pid); state.table = [];
@@ -356,11 +412,34 @@ function handle(pid, m){
   broadcast();
 }
 const clamp01 = v => Math.max(0, Math.min(1, +v || 0));
+function dropPlayer(p){
+  if (state.phase === 'lobby'){ state.players = state.players.filter(x => x !== p); return; }
+  p.off = true; p.wait = false;
+  p.hand.forEach(id => state.pool.push({id, tx:Math.random(), ty:Math.random(), rot:rnd(-28,28)}));   // cards go back to the reserve
+  p.hand = [];
+  if (state.refill === p.id) state.refill = null;
+  if (state.phase === 'draw') checkDrawDone();
+  if (state.phase === 'play' && state.players[state.turn] === p) advance();
+}
+function hostTick(){
+  if (!state || !isHost) return;
+  const now = Date.now(); let changed = false;
+  seen[myId] = now;
+  for (const p of state.players.slice()){
+    if (p.bot) continue;
+    const t = seen[p.id] || 0;
+    if (!p.off && now - t > 12000){ dropPlayer(p); changed = true; }
+    else if (p.off && now - t < 7000 && !p.wait){ p.wait = true; changed = true; }
+  }
+  if (['draw','play','dice','slapped'].includes(state.phase) && state.players.filter(p => !p.off).length < 2){ state.phase = 'end'; changed = true; }
+  if (changed || now - lastBcast > 3000) broadcast();
+  botTick();
+}
 let botBusy=false, botSlapFor=0;
 function botTick(){
   if (!state) return;
   const bots = state.players.filter(p => p.bot && !p.off);
-  if (state.phase==='draw') bots.forEach(b => { if (b.hand.length<4 && state.pool.length && Math.random()<.5) handle(b.id,{t:'claim', id:pick(state.pool).id}); });
+  if (state.phase==='draw') bots.forEach(b => { if (b.hand.length<lim(b) && state.pool.length && Math.random()<.5) handle(b.id,{t:'claim', id:pick(state.pool).id}); });
   if (state.phase==='play'){
     const cur = state.players[state.turn];
     if (cur && state.refill===cur.id){
@@ -424,7 +503,7 @@ function render(){
 
   // bar
   const inGame = !['lobby'].includes(state.phase);
-  $('#bar').innerHTML = inGame ? state.players.map((p,i) => `<div class="av ${state.phase==='play'&&state.turn===i?'turn':''}" data-id="${p.id}" style="${p.off?'opacity:.35':''}"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div class="nm">${esc(p.name)}${p.id===myId?' (أنت)':''}</div><div class="st">يد ${p.hand.length} · ${p.score} نقطة</div></div>`).join('') : '';
+  $('#bar').innerHTML = inGame ? state.players.map((p,i) => `<div class="av ${state.phase==='play'&&state.turn===i?'turn':''} ${p.off?'off':''}" data-id="${p.id}"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div class="nm">${esc(p.name)}${p.id===myId?' (أنت)':''}</div><div class="st">${p.off ? (p.wait?'ينتظر الجولة':'غير متصل') : 'يد '+p.hand.length+' · '+p.score+' نقطة'}</div></div>`).join('') : '';
   avPos = {};
   document.querySelectorAll('.av').forEach(el => { const r = el.querySelector('.dotc').getBoundingClientRect(); avPos[el.dataset.id] = {x:r.left+r.width/2, y:r.top+r.height/2}; });
 
@@ -436,13 +515,16 @@ function render(){
   // status
   const st = $('#status'); st.hidden = !['deal','draw','play'].includes(state.phase); st.classList.remove('me');
   const refillMe = state.phase==='play' && state.refill===myId;
+  const outMe = me && me.off && !['lobby','end'].includes(state.phase);
   $('#handzone').hidden = !(state.phase==='draw' || refillMe);
   st.style.top = (state.phase==='play' ? L.handTop - 44 : L.poolBottom + 18) + 'px';
   if (state.phase==='deal') st.textContent = 'جمع البطاقات وخلطها…';
-  if (state.phase==='draw') st.textContent = me && me.hand.length>=4 ? 'بانتظار الباقين…' : `اسحب بطاقة مقلوبة إلى يدك (${me?me.hand.length:0}/4)`;
+  if (state.phase==='draw' && outMe) st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة';
+  else if (state.phase==='draw') st.textContent = me && me.hand.length>=lim(me) ? 'بانتظار الباقين…' : `اسحب بطاقة مقلوبة إلى يدك (${me?me.hand.length:0}/${lim(me)})`;
   if (state.phase==='play'){
     const cur = state.players[state.turn];
-    if (refillMe){ st.textContent = `يدك فارغة — اسحب من الاحتياط (${me.hand.length}/4)`; st.classList.add('me'); }
+    if (outMe){ st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة'; }
+    else if (refillMe){ st.textContent = `يدك فارغة — اسحب من الاحتياط (${me.hand.length}/${lim(me)})`; st.classList.add('me'); }
     else if (cur && cur.id===myId){ st.textContent = 'دورك — ارمِ بطاقة على الكومة'; st.classList.add('me'); }
     else if (cur && state.refill===cur.id) st.textContent = cur.name + ' يسحب من الاحتياط';
     else st.textContent = 'دور ' + (cur?cur.name:'');
@@ -458,7 +540,7 @@ function render(){
   } else if (state.phase==='slapped'){
     const w = P(state.slapWinner);
     sl.hidden=false; sl.className='go'; sl.style.pointerEvents='none';
-    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">${w?esc(w.name):''} أكمل التطابق</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
+    sl.innerHTML = `<div class="big">${state.jokerHit?'جوكر!':'تطابق!'}</div><div class="sm">${w?esc(w.name):''} ${state.jokerHit?'استخدم الجوكر':'أكمل التطابق'}</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
     if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else sl.hidden = true;
 
@@ -476,8 +558,18 @@ function render(){
     if (lastDice !== state.diceAt){ lastDice = state.diceAt; rollDice(); }
   } else dz.hidden = true;
 
+  // turn change: local timer start + haptic on my turn
+  const tk = state.phase==='play' ? state.turn+':'+state.turnAt+':'+(state.refill||'') : '';
+  if (tk !== turnKey){ turnKey = tk; turnLocal = Date.now(); const c = state.players[state.turn]; if (tk && c && c.id===myId){ try{navigator.vibrate&&navigator.vibrate(35)}catch(e){} } }
   renderCards(me);
 }
+let turnKey = '', turnLocal = 0;
+setInterval(() => {
+  const tm = $('#timer'), on = state && state.phase==='play' && !state.players.every(p=>p.bot||p.off);
+  tm.style.display = on ? 'block' : 'none';
+  if (on){ tm.style.top = (L.handTop - 14) + 'px'; tm.firstChild.style.transform = 'scaleX(' + Math.max(0, 1 - (Date.now()-turnLocal)/25000) + ')'; }
+  $('#net').hidden = !(state && client && !client.connected);
+}, 250);
 let lastDice = 0, diceTimer = null;
 function rollDice(){
   const cands = state.players.filter(p => canPlay(p));
@@ -529,6 +621,7 @@ function renderCards(me){
     e.querySelector('.cat').textContent = card.cat; e.querySelector('.cat').style.color = card.color;
     e.querySelector('b').textContent = card.label;
     e.querySelector('.face').style.borderTopColor = card.color;
+    e.classList.toggle('joker', !!card.joker);
     const tb = tabMap.get(id);
     e.querySelector('.tag').textContent = tb ? (P(tb[0].by)||{}).name || '' : '';
     if (drag && drag.id===id) continue;
@@ -562,8 +655,8 @@ function onDown(ev){
   if (!state || drag) return;
   const id = ev.currentTarget.dataset.id, w = where(id), me = P(myId);
   let kind = null;
-  if (state.phase==='draw' && w==='pool' && me && me.hand.length<4) kind='claim';
-  if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<4) kind='claim';
+  if (state.phase==='draw' && w==='pool' && me && me.hand.length<lim(me)) kind='claim';
+  if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<lim(me)) kind='claim';
   if (state.phase==='play' && state.refill!==myId && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
   if (!kind) return;
   ev.preventDefault();
@@ -620,7 +713,7 @@ let lastTouchEnd = 0;
 document.addEventListener('touchend', e => { const n = Date.now(); if (n - lastTouchEnd < 350 && !e.target.closest('input,button,a')) e.preventDefault(); lastTouchEnd = n; }, {passive:false});
 
 // resume as host after refresh
-if (roomCode) { try { const sv = JSON.parse(localStorage.getItem('rami-host-' + roomCode) || 'null'); if (sv && sv.hostId === myId) resumeHost(sv); } catch(e){ console.error(e); } }
+if (roomCode) { try { const sv = JSON.parse(localStorage.getItem('rami-host-' + roomCode) || 'null'); if (sv && sv.hostId === myId && Date.now() - (sv.savedAt||Date.now()) < 6*3600e3) resumeHost(sv); } catch(e){ console.error(e); } }
 </script>
 </body>
 </html>
