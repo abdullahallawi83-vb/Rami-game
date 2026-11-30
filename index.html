@@ -59,6 +59,17 @@ h1{margin:0;font-size:44px;line-height:1}
 #slap .big{font-size:64px;font-weight:700;line-height:1}
 #slap .sm{font-size:18px}
 @keyframes pulse{from{border-color:#FF6B6B}to{border-color:#FFFFFF}}
+#dice{position:fixed;inset:0;z-index:2600;background:rgba(18,22,31,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+#dice[hidden]{display:none}
+#diceBox{width:200px;height:200px;border-radius:32px;background:var(--ink);color:#12161F;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;box-shadow:0 12px 30px rgba(0,0,0,.5);transition:transform .12s}
+#diceBox.roll{transform:rotate(8deg) scale(.96)}
+#diceBox.done{box-shadow:0 0 0 5px var(--amber),0 12px 30px rgba(0,0,0,.5)}
+#diceBox .dotc{width:64px;height:64px;font-size:28px}
+#diceName{font-size:24px;font-weight:700}
+#dice .sm{font-size:18px;font-weight:700;color:var(--amber);min-height:24px}
+#reserveLbl{position:fixed;z-index:1;font-size:11px;color:var(--mute);pointer-events:none;text-align:center}
+#reserveLbl[hidden]{display:none}
+#pileSpot{position:fixed;z-index:0;border:2px dashed #2E3648;border-radius:14px;pointer-events:none;display:none}
 #hostnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 4px);left:0;right:0;text-align:center;font-size:10px;color:#5C6680;z-index:1;pointer-events:none}
 </style>
 </head>
@@ -70,6 +81,9 @@ h1{margin:0;font-size:44px;line-height:1}
 <div id="bar"></div>
 <div id="status" hidden></div>
 <div id="slap" hidden></div>
+<div id="dice" hidden><div class="mute" id="diceTitle"></div><div id="diceBox"><div class="dotc" id="diceDot"></div><div id="diceName"></div></div><div class="sm" id="diceSub"></div></div>
+<div id="reserveLbl" hidden></div>
+<div id="pileSpot"></div>
 <div id="hostnote" hidden>أنت المضيف — لا تغلق هذه الصفحة</div>
 
 <div id="landing" class="panel">
@@ -111,12 +125,20 @@ h1{margin:0;font-size:44px;line-height:1}
 </div>
 
 <script>
-const COLORS = ['#3B5BDB','#E8590C','#0B7285','#7048E8','#C2255C','#2B8A3E'];
+const COLORS = ['#3B5BDB','#E8590C','#0B7285','#7048E8','#C2255C','#2B8A3E','#B08800','#1C7ED6','#862E9C','#D9480F','#087F5B','#5C5F66'];
 const CATS = [
-  {name:'مدن', items:['بغداد','البصرة','أربيل','الموصل','النجف','كربلاء']},
-  {name:'أكلات', items:['دولمة','كباب','باچة','تشريب','مسگوف','كبة']},
-  {name:'حيوانات', items:['أسد','جمل','قطة','حصان','صقر','دلفين']},
-  {name:'أغراض البيت', items:['قنفة','ثلاجة','مروحة','سجادة','مكيف','استكان']},
+  {name:'سيارات', items:['تويوتا','نيسان','هيونداي','كيا','مرسيدس','BMW','لكزس','شفروليه','فورد','جيب','بورش','تسلا']},
+  {name:'أكلات', items:['دولمة','كباب','باچة','تشريب','مسگوف','كبة','برياني','فلافل','شاورما','قوزي','تبسي','مقلوبة']},
+  {name:'مدن', items:['بغداد','البصرة','أربيل','الموصل','النجف','كربلاء','دبي','القاهرة','بيروت','عمّان','الرياض','إسطنبول']},
+  {name:'حيوانات', items:['أسد','جمل','قطة','حصان','صقر','دلفين','فيل','زرافة','ذئب','نمر','بطريق','غزال']},
+  {name:'فواكه', items:['تفاح','موز','برتقال','رمان','عنب','تمر','بطيخ','مانجو','فراولة','كيوي','أناناس','تين']},
+  {name:'رياضات', items:['كرة القدم','سلة','تنس','سباحة','ملاكمة','كاراتيه','طائرة','جري','شطرنج','بلياردو','جودو','تزلج']},
+  {name:'مهن', items:['طبيب','مهندس','معلم','طيار','نجار','خباز','شرطي','محامي','رسام','طباخ','حلاق','مزارع']},
+  {name:'أغراض البيت', items:['قنفة','ثلاجة','مروحة','سجادة','مكيف','استكان','غسالة','مدفأة','سماور','تلفزيون','ستارة','مكنسة']},
+  {name:'ملابس', items:['دشداشة','عقال','جاكيت','قميص','بنطرون','حذاء','شماغ','عباية','قبعة','وشاح','جوارب','نظارة']},
+  {name:'دول', items:['العراق','مصر','السعودية','تركيا','اليابان','البرازيل','كندا','فرنسا','الهند','المغرب','إيطاليا','الصين']},
+  {name:'أجهزة', items:['موبايل','لابتوب','سماعة','كاميرا','ساعة ذكية','بلايستيشن','شاحن','راوتر','طابعة','تابلت','ريموت','درون']},
+  {name:'مشروبات', items:['شاي','قهوة','لبن','عصير','شنينة','نومي بصرة','كولا','حليب','كركديه','زهورات','ليمون','دارسين']},
 ];
 const BOTNAMES = ['بوت علي','بوت زهراء','بوت حسن','بوت مريم','بوت كرار'];
 
@@ -179,6 +201,7 @@ function resumeHost(saved){
   isHost = true; state = saved;
   if (state.phase === 'deal') state.phase = 'draw';
   if (state.phase === 'slap' || state.phase === 'slapped') { state.phase = 'play'; advance(); }
+  if (state.phase === 'dice') { state.phase = 'play'; setTurn(state.diceTarget); }
   hostConnect(state.broker || 0, startHostLoop, () => {});
   render();
 }
@@ -218,29 +241,45 @@ function leave(id){
   broadcast();
 }
 function newRound(){
-  state.round++; state.catIdx = (state.catIdx + 1) % CATS.length;
-  const cat = CATS[state.catIdx];
+  state.round++;
+  let ci; do { ci = Math.floor(Math.random()*CATS.length); } while (CATS.length>1 && ci===state.catIdx);
+  state.catIdx = ci;
+  const cat = CATS[ci];
   const active = state.players.filter(p => !p.off);
-  const labels = shuffle(cat.items.slice()).slice(0, active.length);
+  const nTypes = Math.min(cat.items.length, active.length * 2);   // 8 cards per player
+  const labels = shuffle(cat.items.slice()).slice(0, nTypes);
   state.cards = {}; const ids = [];
-  labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t], cat:cat.name}; ids.push(id); } });
+  labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t % COLORS.length], cat:cat.name}; ids.push(id); } });
   shuffle(ids);
   state.pool = ids.map(id => ({id, tx:Math.random(), ty:Math.random(), rot:rnd(-28,28)}));
-  state.table = []; state.won = {}; state.slapWinner = null;
+  state.table = []; state.won = {}; state.slapWinner = null; state.refill = null;
   state.players.forEach(p => p.hand = []);
-  state.turn = state.players.findIndex(p => !p.off);
   state.phase = 'deal';
   setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
+}
+function canPlay(p){ return !p.off && (p.hand.length > 0 || state.pool.length > 0); }
+function setTurn(i){
+  state.turn = i; state.turnAt = Date.now();
+  const p = state.players[i];
+  state.refill = (p && !p.hand.length && state.pool.length) ? p.id : null;
 }
 function checkDrawDone(){
   if (state.phase !== 'draw') return;
   const active = state.players.filter(p => !p.off);
-  if (state.pool.length === 0 || active.every(p => p.hand.length >= 4)) { state.pool = []; state.phase = 'play'; state.turnAt = Date.now(); }
+  if (active.every(p => p.hand.length >= 4) || state.pool.length === 0) startDice(true);
 }
 function advance(){
   const n = state.players.length;
-  for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; const p = state.players[i]; if (!p.off && p.hand.length) { state.turn = i; state.turnAt = Date.now(); return; } }
+  for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; if (canPlay(state.players[i])) { setTurn(i); return; } }
   state.phase = 'end';
+}
+function startDice(first){
+  state.diceFirst = !!first;
+  const c = state.players.map((p,i) => i).filter(i => canPlay(state.players[i]));
+  if (!c.length) { state.phase = 'end'; return; }
+  state.diceTarget = pick(c); state.diceAt = Date.now(); state.phase = 'dice';
+  const at = state.diceAt;
+  setTimeout(() => { if (state.phase==='dice' && state.diceAt===at){ state.phase='play'; setTurn(state.diceTarget); broadcast(); } }, 3200);
 }
 function handle(pid, m){
   if (!state) return;
@@ -251,22 +290,28 @@ function handle(pid, m){
     case 'start': case 'again':
       if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
     case 'claim': {
-      if (state.phase!=='draw' || !p || p.hand.length>=4) break;
+      if (!p) break;
+      const drawing = state.phase==='draw' && p.hand.length<4;
+      const refilling = state.phase==='play' && state.refill===pid && p.hand.length<4;
+      if (!drawing && !refilling) break;
       const i = state.pool.findIndex(c => c.id===m.id); if (i<0) break;
-      state.pool.splice(i,1); p.hand.push(m.id); checkDrawDone(); break;
+      state.pool.splice(i,1); p.hand.push(m.id);
+      if (drawing) checkDrawDone();
+      if (refilling && (p.hand.length>=4 || !state.pool.length)) { state.refill = null; state.turnAt = Date.now(); }
+      break;
     }
     case 'throw': {
-      if (state.phase!=='play' || !p || state.players[state.turn]!==p || !p.hand.includes(m.id)) break;
+      if (state.phase!=='play' || !p || state.players[state.turn]!==p || state.refill===pid || !p.hand.includes(m.id)) break;
       p.hand = p.hand.filter(x => x!==m.id);
       const prev = state.table[state.table.length-1];
-      state.table.push({id:m.id, tx:clamp01(m.tx), ty:clamp01(m.ty), rot:+m.rot||0, by:pid});
+      state.table.push({id:m.id, dx:rnd(-10,10), dy:rnd(-8,8), rot:Math.max(-25,Math.min(25,+m.rot||0)), by:pid});
       if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
-        // match: the player who completed it takes the whole pile
+        // match with the last card: thrower collects the whole pile
         state.gain = state.table.length; p.score += state.gain;
         state.table.forEach(c => state.won[c.id] = pid); state.table = [];
         state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
         const at = state.slapAt;
-        setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ state.phase='play'; advance(); broadcast(); } }, 2200);
+        setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ startDice(); broadcast(); } }, 2000);
       } else advance();
       break;
     }
@@ -287,13 +332,13 @@ function botTick(){
   if (!state) return;
   const bots = state.players.filter(p => p.bot && !p.off);
   if (state.phase==='draw') bots.forEach(b => { if (b.hand.length<4 && state.pool.length && Math.random()<.5) handle(b.id,{t:'claim', id:pick(state.pool).id}); });
-  if (state.phase==='play' && !botBusy){
-    const cur = state.players[state.turn];
-    if (cur && cur.bot && cur.hand.length){ botBusy=true; setTimeout(() => { botBusy=false; if (state.phase==='play' && state.players[state.turn]===cur && cur.hand.length) handle(cur.id,{t:'throw', id:pick(cur.hand), tx:rnd(.2,.8), ty:rnd(.2,.8), rot:rnd(-30,30)}); }, rnd(800,1600)); }
-  }
   if (state.phase==='play'){
     const cur = state.players[state.turn];
-    if (cur && !cur.bot && cur.hand.length && Date.now() - (state.turnAt||Date.now()) > 25000) handle(cur.id, {t:'throw', id:pick(cur.hand), tx:rnd(.2,.8), ty:rnd(.2,.8), rot:rnd(-30,30)});
+    if (cur && state.refill===cur.id){
+      if ((cur.bot && Math.random()<.6) || (!cur.bot && Date.now()-state.turnAt>25000)) handle(cur.id,{t:'claim', id:state.pool[state.pool.length-1].id});
+    } else if (cur && cur.bot && cur.hand.length && !botBusy){
+      botBusy=true; setTimeout(() => { botBusy=false; if (state.phase==='play' && state.players[state.turn]===cur && cur.hand.length && state.refill!==cur.id) handle(cur.id,{t:'throw', id:pick(cur.hand), rot:rnd(-25,25)}); }, rnd(800,1600));
+    } else if (cur && !cur.bot && cur.hand.length && Date.now() - (state.turnAt||Date.now()) > 25000) handle(cur.id, {t:'throw', id:pick(cur.hand), rot:rnd(-25,25)});
   }
   if (state.phase==='slap' && botSlapFor!==state.slapAt){
     botSlapFor = state.slapAt; const at = state.slapAt;
@@ -308,6 +353,7 @@ function layout(){
   const cw = Math.min(W*0.2, 92), ch = cw*1.4;
   const top = 96, handTop = H - ch - 30;
   L = {W,H,cw,ch,top,handTop,poolBottom:Math.min(H*0.52, handTop-40), tableBottom:handTop-14};
+  L.pileY = Math.round((L.top + L.ch + 30 + L.handTop - 60 - L.ch)/2);
   document.documentElement.style.setProperty('--cw', cw+'px');
   document.documentElement.style.setProperty('--ch', ch+'px');
 }
@@ -356,17 +402,20 @@ function render(){
   // zones
   $('#poolzone').hidden = !(state.phase==='draw' || state.phase==='deal');
   Object.assign($('#poolzone').style, {top:(L.top-8)+'px', height:(L.poolBottom-L.top+16)+'px'});
-  $('#handzone').hidden = state.phase!=='draw';
   Object.assign($('#handzone').style, {top:(L.handTop-14)+'px', bottom:'8px'});
 
   // status
   const st = $('#status'); st.hidden = !['deal','draw','play'].includes(state.phase); st.classList.remove('me');
+  const refillMe = state.phase==='play' && state.refill===myId;
+  $('#handzone').hidden = !(state.phase==='draw' || refillMe);
   st.style.top = (state.phase==='play' ? L.handTop - 44 : L.poolBottom + 18) + 'px';
   if (state.phase==='deal') st.textContent = 'جمع البطاقات وخلطها…';
   if (state.phase==='draw') st.textContent = me && me.hand.length>=4 ? 'بانتظار الباقين…' : `اسحب بطاقة مقلوبة إلى يدك (${me?me.hand.length:0}/4)`;
   if (state.phase==='play'){
     const cur = state.players[state.turn];
-    if (cur && cur.id===myId){ st.textContent = 'دورك — ارمِ بطاقة بإصبعك'; st.classList.add('me'); }
+    if (refillMe){ st.textContent = `يدك فارغة — اسحب من الاحتياط (${me.hand.length}/4)`; st.classList.add('me'); }
+    else if (cur && cur.id===myId){ st.textContent = 'دورك — ارمِ بطاقة على الكومة'; st.classList.add('me'); }
+    else if (cur && state.refill===cur.id) st.textContent = cur.name + ' يسحب من الاحتياط';
     else st.textContent = 'دور ' + (cur?cur.name:'');
   }
 
@@ -384,7 +433,38 @@ function render(){
     if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else sl.hidden = true;
 
+  // reserve label & pile spot
+  const playing = ['play','slapped','dice'].includes(state.phase);
+  const rl = $('#reserveLbl'); rl.hidden = !(playing && state.pool.length);
+  Object.assign(rl.style, {left:'10px', width:L.cw+'px', top:(L.top+L.ch+6)+'px'}); rl.textContent = 'احتياط ' + state.pool.length;
+  const ps = $('#pileSpot'); ps.style.display = playing ? 'block' : 'none';
+  Object.assign(ps.style, {left:(L.W/2-L.cw/2-6)+'px', top:(L.pileY-6)+'px', width:(L.cw+12)+'px', height:(L.ch+12)+'px'});
+
+  // dice
+  const dz = $('#dice');
+  if (state.phase==='dice'){
+    dz.hidden = false;
+    if (lastDice !== state.diceAt){ lastDice = state.diceAt; rollDice(); }
+  } else dz.hidden = true;
+
   renderCards(me);
+}
+let lastDice = 0, diceTimer = null;
+function rollDice(){
+  const cands = state.players.filter(p => canPlay(p));
+  const target = state.players[state.diceTarget];
+  $('#diceTitle').textContent = state.diceFirst ? 'النرد يختار من يبدأ' : 'النرد يختار اللاعب القادم';
+  $('#diceSub').textContent = ''; $('#diceBox').className = 'roll';
+  const show = p => { $('#diceDot').style.background = p.color; $('#diceDot').textContent = p.name[0]||'?'; $('#diceName').textContent = p.name; };
+  clearTimeout(diceTimer);
+  const steps = 14; let n = 0;
+  (function tick(){
+    n++;
+    if (n >= steps){ show(target); $('#diceBox').className='done'; $('#diceSub').textContent = target.id===myId ? 'دورك!' : 'دور ' + target.name; try{navigator.vibrate&&navigator.vibrate(60)}catch(e){} return; }
+    show(cands[n % cands.length] || target);
+    $('#diceBox').className = n%2 ? 'roll' : '';
+    diceTimer = setTimeout(tick, 60 + n*n*1.1);
+  })();
 }
 $('#slap').addEventListener('pointerdown', () => { if (state && state.phase==='slap' && slapSent!==state.slapAt){ slapSent = state.slapAt; send({t:'slap'}); } });
 
@@ -425,13 +505,18 @@ function renderCards(me){
     if (drag && drag.id===id) continue;
     k++;
     if (state.phase==='deal'){ setPos(e, L.W/2-L.cw/2 + rnd(-4,4), L.H*0.32 - k*0.6, rnd(-6,6), 1, 1, 10+k, true); continue; }
-    if (poolMap.has(id)){ const [c,i] = poolMap.get(id); const p = poolXY(c); setPos(e,p.x,p.y,c.rot,1,1,10+i,true); continue; }
+    if (poolMap.has(id)){
+      const [c,i] = poolMap.get(id);
+      if (state.phase==='draw'){ const p = poolXY(c); setPos(e,p.x,p.y,c.rot,1,1,10+i,true); }
+      else setPos(e, 10 + i*0.8, L.top - i*0.8, c.rot*0.12, 1, 1, 10+i, true);
+      continue;
+    }
     const hi = myHand.indexOf(id);
     if (hi>=0){
       const n = myHand.length, off = hi-(n-1)/2, gap = Math.min(L.cw*0.9, (L.W-L.cw-30)/Math.max(1,n-1));
       setPos(e, L.W/2-L.cw/2 + off*gap, L.handTop + Math.abs(off)*7, off*6, 1, 1, 600+hi, false); continue;
     }
-    if (tb){ const [c,i] = tb; const p = tableXY(c); setPos(e,p.x,p.y,c.rot,1,1,100+i,false); continue; }
+    if (tb){ const [c,i] = tb; setPos(e, L.W/2-L.cw/2 + (c.dx||0), L.pileY + (c.dy||0), c.rot, 1, 1, 100+i, false); continue; }
     const ownerId = state.won[id] || (state.players.find(p => p.hand.includes(id))||{}).id;
     const a = avPos[ownerId] || {x:L.W/2, y:-L.ch};
     setPos(e, a.x-L.cw/2, a.y-L.ch/2, 0, .3, 0, 5, !state.won[id]);
@@ -449,7 +534,8 @@ function onDown(ev){
   const id = ev.currentTarget.dataset.id, w = where(id), me = P(myId);
   let kind = null;
   if (state.phase==='draw' && w==='pool' && me && me.hand.length<4) kind='claim';
-  if (state.phase==='play' && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
+  if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<4) kind='claim';
+  if (state.phase==='play' && state.refill!==myId && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
   if (!kind) return;
   ev.preventDefault();
   const e = ev.currentTarget, r = e.getBoundingClientRect();
@@ -486,13 +572,9 @@ function endDrag(){
   // throw
   const released = d.y + L.ch/2 < L.handTop - 10;
   if (!released && vy > -0.6){ render(); return; }
-  let x = d.x + vx*200, y = d.y + vy*200;
-  x = Math.max(10, Math.min(L.W-L.cw-10, x));
-  y = Math.max(L.top, Math.min(L.tableBottom-L.ch, y));
-  const tx = (x-10)/(L.W-L.cw-20), ty = (y-L.top)/Math.max(1, L.tableBottom-L.ch-L.top);
-  const rot = Math.max(-40, Math.min(40, rnd(-12,12) + vx*18));
-  if (!isHost){ me.hand = me.hand.filter(h=>h!==d.id); state.table.push({id:d.id, tx, ty, rot, by:myId}); }
-  send({t:'throw', id:d.id, tx, ty, rot});
+  const rot = Math.max(-25, Math.min(25, rnd(-10,10) + vx*14));
+  if (!isHost){ me.hand = me.hand.filter(h=>h!==d.id); state.table.push({id:d.id, dx:rnd(-10,10), dy:rnd(-8,8), rot, by:myId}); }
+  send({t:'throw', id:d.id, rot});
   render();
 }
 
