@@ -135,7 +135,7 @@ h1{font-weight:700;letter-spacing:-.5px}
 <div id="landing" class="panel">
   <div class="box">
     <h1>رمي</h1>
-    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.</div>
+    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.<br><b style="color:var(--amber)">الخدعة:</b> إذا عندك تطابق، خذ الكومة الآن… أو اطمع وانتظرها تكبر، لكن قد يسبقك غيرك.</div>
     <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
     <button id="go">أنشئ غرفة</button>
     <div class="err" id="err"></div>
@@ -536,7 +536,12 @@ function render(){
     const cur = state.players[state.turn];
     if (outMe){ st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة'; }
     else if (refillMe){ st.textContent = `يدك فارغة — اسحب من الاحتياط (${me.hand.length}/${lim(me)})`; st.classList.add('me'); }
-    else if (cur && cur.id===myId){ st.textContent = 'دورك — ارمِ بطاقة على الكومة'; st.classList.add('me'); }
+    else if (cur && cur.id===myId){
+      const top = state.table[state.table.length-1];
+      const has = top && me.hand.some(id => state.cards[id].type === state.cards[top.id].type);
+      st.textContent = has ? `عندك تطابق! خذ ${state.table.length+1} الآن أو اطمع وانتظر` : 'دورك — ارمِ بطاقة على الكومة';
+      st.classList.add('me');
+    }
     else if (cur && state.refill===cur.id) st.textContent = cur.name + ' يسحب من الاحتياط';
     else st.textContent = 'دور ' + (cur?cur.name:'');
   }
