@@ -7,7 +7,7 @@
 <title>رمي — لعبة بطاقات جماعية</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
 :root{--bg:#12161F;--panel:#1E2433;--line:#2E3648;--ink:#F4EFE6;--mute:#A7B0C0;--amber:#F5A524;--red:#B4232A;--cw:80px;--ch:112px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -94,7 +94,7 @@ h1{margin:0;font-size:44px;line-height:1}
     <div id="hostCtl" class="box" style="gap:8px">
       <button id="start">ابدأ اللعب</button>
       <button class="ghost" id="bot">أضف لاعباً آلياً (للتجربة)</button>
-      <div class="mute">أنت المضيف: أبقِ هذه الصفحة مفتوحة طوال اللعب.</div>
+      <div class="mute">أنت المضيف: إذا خرجت من الصفحة ارجع لها وستكمل اللعبة من حيث توقفت.</div>
     </div>
     <div class="mute" id="waitMsg" hidden>بانتظار المضيف ليبدأ…</div>
   </div>
@@ -111,7 +111,6 @@ h1{margin:0;font-size:44px;line-height:1}
 </div>
 
 <script>
-const PREFIX = 'rami-cards-v1-';
 const COLORS = ['#3B5BDB','#E8590C','#0B7285','#7048E8','#C2255C','#2B8A3E'];
 const CATS = [
   {name:'مدن', items:['بغداد','البصرة','أربيل','الموصل','النجف','كربلاء']},
@@ -126,8 +125,12 @@ const rnd = (a,b) => a + Math.random()*(b-a);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]} return a; };
 
-let peer=null, conns={}, hostConn=null, isHost=false, myId=null, state=null;
-const roomCode = new URLSearchParams(location.search).get('room');
+let isHost=false, state=null;
+const QS = new URLSearchParams(location.search);
+const roomCode = (QS.get('room')||'').toUpperCase() || null;
+let brokerIdx = Math.min(1, Math.max(0, +(QS.get('b')||0) || 0));
+let myId = localStorage.getItem('rami-id');
+if (!myId) { myId = 'p' + Math.random().toString(36).slice(2,10); localStorage.setItem('rami-id', myId); }
 
 // ---------- landing ----------
 $('#name').value = localStorage.getItem('rami-name') || '';
@@ -137,45 +140,70 @@ $('#go').onclick = () => {
   if (!n) { $('#err').textContent = 'اكتب اسمك أولاً'; return; }
   localStorage.setItem('rami-name', n);
   $('#go').disabled = true; $('#go').textContent = 'جارٍ الاتصال…';
-  roomCode ? joinRoom(roomCode.toUpperCase(), n) : createRoom(n);
+  roomCode ? joinRoom(roomCode, n) : createRoom(n);
 };
 function fail(msg){ $('#landing').hidden=false; $('#err').textContent=msg; $('#go').disabled=false; $('#go').textContent = roomCode ? 'إعادة المحاولة' : 'أنشئ غرفة'; }
 
-// ---------- networking ----------
-function createRoom(name){
-  const code = Math.random().toString(36).slice(2,7).toUpperCase();
-  peer = new Peer(PREFIX + code);
-  peer.on('open', id => {
-    isHost = true; myId = id;
-    state = {code, hostId:id, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
-    addPlayer(id, name, false);
-    setInterval(botTick, 600);
+// ---------- networking (MQTT relay: room survives host backgrounding/refresh) ----------
+const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+const NS = 'rami-game-v2/';
+let client = null, base = '', botTimer = null;
+const MQ = {reconnectPeriod:1500, connectTimeout:7000, clean:true, keepalive:20};
+function newClient(i){ return mqtt.connect(BROKERS[i], Object.assign({clientId:'rami_'+myId+'_'+Math.random().toString(36).slice(2,6)}, MQ)); }
+function startHostLoop(){ if (!botTimer) botTimer = setInterval(botTick, 600); }
+function hostConnect(i, onFirst, onFail){
+  base = NS + state.code;
+  client = newClient(i);
+  let first = true;
+  const t = setTimeout(() => { if (first){ client.end(true); onFail(); } }, 9000);
+  client.on('connect', () => {
+    clearTimeout(t);
+    client.subscribe(base + '/act', {qos:1});
+    if (first){ first = false; onFirst(); }
     broadcast();
   });
-  peer.on('connection', c => {
-    c.on('open', () => { conns[c.peer] = c; c.send(state); });
-    c.on('data', d => handle(c.peer, d));
-    c.on('close', () => { delete conns[c.peer]; leave(c.peer); });
-  });
-  peer.on('error', e => {
-    if (e.type === 'unavailable-id') { peer.destroy(); createRoom(name); }
-    else if (!state) fail('تعذّر إنشاء الغرفة: ' + e.type);
-  });
+  client.on('message', (tp, buf) => { if (tp === base + '/act') { try { const m = JSON.parse(buf.toString()); handle(m.from, m); } catch(e){} } });
+}
+function createRoom(name){
+  const code = Math.random().toString(36).slice(2,7).toUpperCase();
+  isHost = true;
+  state = {code, hostId:myId, broker:0, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, turnAt:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
+  addPlayer(myId, name, false);
+  (function tryB(i){
+    if (i >= BROKERS.length){ state = null; isHost = false; return fail('تعذّر الاتصال بالخادم. تأكد من الإنترنت وحاول مجدداً.'); }
+    state.broker = i;
+    hostConnect(i, () => { history.replaceState(null, '', '?room=' + code + '&b=' + i); startHostLoop(); }, () => tryB(i+1));
+  })(0);
+}
+function resumeHost(saved){
+  isHost = true; state = saved;
+  if (state.phase === 'deal') state.phase = 'draw';
+  if (state.phase === 'slap' || state.phase === 'slapped') { state.phase = 'play'; }
+  hostConnect(state.broker || 0, startHostLoop, () => {});
+  render();
 }
 function joinRoom(code, name){
-  peer = new Peer();
-  const t = setTimeout(() => { if(!state) fail('لم يتم الاتصال. تأكد أن المضيف فاتح الصفحة، أو جرّب شبكة واي فاي أخرى.'); }, 15000);
-  peer.on('open', id => {
-    myId = id;
-    hostConn = peer.connect(PREFIX + code, {reliable:true});
-    hostConn.on('open', () => hostConn.send({t:'join', name}));
-    hostConn.on('data', s => { clearTimeout(t); state = s; render(); });
-    hostConn.on('close', () => { state=null; fail('انقطع الاتصال بالمضيف.'); });
+  base = NS + code;
+  client = newClient(brokerIdx);
+  const t = setTimeout(() => { if (!state) fail('لم يتم العثور على الغرفة. تأكد من الرابط وأن المضيف أنشأ الغرفة.'); }, 12000);
+  client.on('connect', () => { client.subscribe(base + '/state', {qos:1}); pub({t:'join', name}); });
+  client.on('message', (tp, buf) => {
+    if (tp !== base + '/state') return;
+    let s; try { s = JSON.parse(buf.toString()); } catch(e){ return; }
+    if (!s || !s.players) return;
+    clearTimeout(t); state = s;
+    if (!P(myId) && s.phase === 'lobby') pub({t:'join', name});
+    render();
   });
-  peer.on('error', e => { clearTimeout(t); fail(e.type==='peer-unavailable' ? 'الغرفة غير موجودة أو أغلق المضيف الصفحة.' : 'خطأ في الاتصال: '+e.type); });
 }
-function send(m){ if (isHost) handle(myId, m); else if (hostConn && hostConn.open) hostConn.send(m); }
-function broadcast(){ for (const c of Object.values(conns)) if (c.open) c.send(state); render(); }
+function pub(m){ if (client) client.publish(base + '/act', JSON.stringify(Object.assign({}, m, {from:myId})), {qos:1}); }
+function send(m){ if (isHost) handle(myId, m); else pub(m); }
+function broadcast(){
+  try { localStorage.setItem('rami-host-' + state.code, JSON.stringify(state)); } catch(e){}
+  if (client && client.connected) client.publish(base + '/state', JSON.stringify(state), {qos:1, retain:true});
+  render();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) client.reconnect(); });
 
 // ---------- host logic ----------
 function P(id){ return state.players.find(p => p.id === id); }
@@ -207,18 +235,18 @@ function newRound(){
 function checkDrawDone(){
   if (state.phase !== 'draw') return;
   const active = state.players.filter(p => !p.off);
-  if (state.pool.length === 0 || active.every(p => p.hand.length >= 4)) { state.pool = []; state.phase = 'play'; }
+  if (state.pool.length === 0 || active.every(p => p.hand.length >= 4)) { state.pool = []; state.phase = 'play'; state.turnAt = Date.now(); }
 }
 function advance(){
   const n = state.players.length;
-  for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; const p = state.players[i]; if (!p.off && p.hand.length) { state.turn = i; return; } }
+  for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; const p = state.players[i]; if (!p.off && p.hand.length) { state.turn = i; state.turnAt = Date.now(); return; } }
   state.phase = 'end';
 }
 function handle(pid, m){
   if (!state) return;
   const p = P(pid);
   switch (m.t) {
-    case 'join': if (!p && state.phase==='lobby') addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); break;
+    case 'join': if (p) { p.off = false; } else if (state.phase==='lobby') addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); break;
     case 'bot': if (pid===state.hostId && state.phase==='lobby' && state.players.length<6) addPlayer('bot'+Date.now()+Math.random(), BOTNAMES[state.players.filter(x=>x.bot).length % BOTNAMES.length], true); break;
     case 'start': case 'again':
       if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
@@ -260,6 +288,10 @@ function botTick(){
     const cur = state.players[state.turn];
     if (cur && cur.bot && cur.hand.length){ botBusy=true; setTimeout(() => { botBusy=false; if (state.phase==='play' && state.players[state.turn]===cur && cur.hand.length) handle(cur.id,{t:'throw', id:pick(cur.hand), tx:rnd(.2,.8), ty:rnd(.2,.8), rot:rnd(-30,30)}); }, rnd(800,1600)); }
   }
+  if (state.phase==='play'){
+    const cur = state.players[state.turn];
+    if (cur && !cur.bot && cur.hand.length && Date.now() - (state.turnAt||Date.now()) > 25000) handle(cur.id, {t:'throw', id:pick(cur.hand), tx:rnd(.2,.8), ty:rnd(.2,.8), rot:rnd(-30,30)});
+  }
   if (state.phase==='slap' && botSlapFor!==state.slapAt){
     botSlapFor = state.slapAt; const at = state.slapAt;
     bots.forEach(b => setTimeout(() => { if (state.phase==='slap' && state.slapAt===at) handle(b.id,{t:'slap'}); }, rnd(900,2600)));
@@ -289,7 +321,7 @@ function render(){
   $('#lobby').hidden = state.phase!=='lobby';
   if (state.phase==='lobby'){
     $('#code').textContent = state.code;
-    const url = location.origin + location.pathname + '?room=' + state.code;
+    const url = location.origin + location.pathname + '?room=' + state.code + '&b=' + (state.broker||0);
     $('#link').textContent = url;
     $('#share').onclick = () => navigator.share ? navigator.share({title:'رمي', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
     $('#copy').onclick = () => copy(url);
@@ -463,6 +495,9 @@ function endDrag(){
 // ---------- utils ----------
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function copy(t){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { $('#copy').textContent='تم النسخ'; setTimeout(()=>$('#copy').textContent='نسخ',1500); }).catch(() => prompt('انسخ الرابط:', t)); }
+
+// resume as host after refresh
+if (roomCode) { try { const sv = JSON.parse(localStorage.getItem('rami-host-' + roomCode) || 'null'); if (sv && sv.hostId === myId) resumeHost(sv); } catch(e){ console.error(e); } }
 </script>
 </body>
 </html>
