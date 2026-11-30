@@ -74,14 +74,20 @@ h1{margin:0;font-size:44px;line-height:1}
 #pileSpot{position:fixed;z-index:0;border:2px dashed #DCDCE2;background:#F7F7F9;border-radius:14px;pointer-events:none;display:none}
 #hostnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 4px);left:0;right:0;text-align:center;font-size:10px;color:var(--mute);z-index:1;pointer-events:none}
 
-.card.joker .face{background:#FFF1F4}
-.card.joker .face b{color:#FF2D55;font-size:calc(var(--cw) * .27)}
-.card.joker .face .tag:empty::after{content:'يطابق أي بطاقة';color:#FF2D55}
 #timer{position:fixed;left:50%;transform:translateX(-50%);width:120px;height:4px;border-radius:4px;background:var(--line);z-index:1400;overflow:hidden;display:none}
 #timer i{display:block;height:100%;width:100%;background:var(--amber);transform-origin:right;transition:transform .25s linear}
 #net{position:fixed;top:calc(env(safe-area-inset-top) + 70px);left:50%;transform:translateX(-50%);background:#1C1C22;color:#fff;font-size:12px;padding:6px 12px;border-radius:999px;z-index:2800}
 #net[hidden]{display:none}
 .av.off{opacity:.35}
+#stake{position:fixed;left:50%;transform:translateX(-50%);z-index:1300;display:flex;align-items:baseline;gap:6px;pointer-events:none;color:var(--mute);font-size:12px;transition:color .3s}
+#stake[hidden]{display:none}
+#stake b{font-size:22px;color:var(--text);transition:transform .25s,color .3s}
+#stake.hot b{color:var(--amber)}
+#stake.fire b{color:var(--amber);animation:beat .7s ease-in-out infinite}
+#stake.bump b{transform:scale(1.35)}
+@keyframes beat{50%{transform:scale(1.18)}}
+.card.flip .face{animation:flipIn .38s cubic-bezier(.2,.8,.3,1.2)}
+@keyframes flipIn{from{transform:rotateY(90deg) scale(1.08)}to{transform:none}}
 /* ---- minimal soft theme ---- */
 :root{--line:#EFEFF2;--panel:#F7F7F9}
 button{height:50px;border-radius:999px;font-weight:600;box-shadow:0 6px 18px rgba(255,45,85,.22)}
@@ -123,12 +129,13 @@ h1{font-weight:700;letter-spacing:-.5px}
 <div id="timer"><i></i></div>
 <div id="net" hidden>إعادة الاتصال…</div>
 <div id="pileSpot"></div>
+<div id="stake" hidden><b id="stakeN">0</b><span>بطاقة في الكومة</span></div>
 <div id="hostnote" hidden>أنت المضيف — لا تغلق هذه الصفحة</div>
 
 <div id="landing" class="panel">
   <div class="box">
     <h1>رمي</h1>
-    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها. وفي كل جولة جوكر واحد يطابق أي بطاقة.</div>
+    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، ومن يرمي بطاقة تطابق البطاقة التي تحتها يأخذ الكومة كلها.</div>
     <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
     <button id="go">أنشئ غرفة</button>
     <div class="err" id="err"></div>
@@ -263,6 +270,7 @@ function normalizePhase(){
   state.turnAt = Date.now();
   if (state.phase === 'deal') state.phase = 'draw';
   if (state.phase === 'draw') checkDrawDone();
+  if (state.phase === 'reveal') resolveMatch();
   if (state.phase === 'slap' || state.phase === 'slapped') startDice();
   else if (state.phase === 'dice'){ state.phase = 'play'; setTurn(state.diceTarget); if (!canPlay(state.players[state.turn])) advance(); }
 }
@@ -326,7 +334,6 @@ function newRound(){
   const labels = shuffle(cat.items.slice()).slice(0, nTypes);
   state.cards = {}; const ids = [];
   labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t % COLORS.length], cat:cat.name}; ids.push(id); } });
-  const jid = 'r'+state.round+'joker'; state.cards[jid] = {id:jid, type:-1, joker:true, label:'جوكر', color:'#FF2D55', cat:'بطاقة خاصة'}; ids.push(jid);
   shuffle(ids);
   state.pool = ids.map(id => ({id, tx:Math.random(), ty:Math.random(), rot:rnd(-28,28)}));
   state.table = []; state.won = {}; state.slapWinner = null; state.refill = null;
@@ -334,7 +341,15 @@ function newRound(){
   state.phase = 'deal';
   setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
 }
-function lim(p){ return 4 + (p && p.hand.some(id => state.cards[id] && state.cards[id].joker) ? 1 : 0); }
+function lim(p){ return 4; }
+function resolveMatch(){
+  const pid = state.pendingBy, p = P(pid);
+  state.gain = state.table.length; if (p) p.score += state.gain;
+  state.table.forEach(c => state.won[c.id] = pid); state.table = [];
+  state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
+  const at = state.slapAt;
+  setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ startDice(); broadcast(); } }, 2000);
+}
 function canPlay(p){ return !p.off && (p.hand.length > 0 || state.pool.length > 0); }
 function setTurn(i){
   state.turn = i; state.turnAt = Date.now();
@@ -388,15 +403,11 @@ function handle(pid, m){
       p.hand = p.hand.filter(x => x!==m.id);
       const prev = state.table[state.table.length-1];
       state.table.push({id:m.id, dx:rnd(-10,10), dy:rnd(-8,8), rot:Math.max(-25,Math.min(25,+m.rot||0)), by:pid});
-      const jk = state.cards[m.id].joker || (prev && state.cards[prev.id].joker);
-      if (prev && (jk || state.cards[prev.id].type === state.cards[m.id].type)) {
-        state.jokerHit = !!jk;
-        // match with the last card: thrower collects the whole pile
-        state.gain = state.table.length; p.score += state.gain;
-        state.table.forEach(c => state.won[c.id] = pid); state.table = [];
-        state.phase = 'slapped'; state.slapWinner = pid; state.slapAt = Date.now();
-        const at = state.slapAt;
-        setTimeout(() => { if (state.phase==='slapped' && state.slapAt===at){ startDice(); broadcast(); } }, 2000);
+      if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
+        // match: let everyone watch the card flip first, then the thrower collects the pile
+        state.phase = 'reveal'; state.pendingBy = pid; state.revealAt = Date.now();
+        const at = state.revealAt;
+        setTimeout(() => { if (state.phase==='reveal' && state.revealAt===at){ resolveMatch(); broadcast(); } }, 800);
       } else advance();
       break;
     }
@@ -431,7 +442,7 @@ function hostTick(){
     if (!p.off && now - t > 12000){ dropPlayer(p); changed = true; }
     else if (p.off && now - t < 7000 && !p.wait){ p.wait = true; changed = true; }
   }
-  if (['draw','play','dice','slapped'].includes(state.phase) && state.players.filter(p => !p.off).length < 2){ state.phase = 'end'; changed = true; }
+  if (['draw','play','dice','slapped','reveal'].includes(state.phase) && state.players.filter(p => !p.off).length < 2){ state.phase = 'end'; changed = true; }
   if (changed || now - lastBcast > 3000) broadcast();
   botTick();
 }
@@ -540,12 +551,19 @@ function render(){
   } else if (state.phase==='slapped'){
     const w = P(state.slapWinner);
     sl.hidden=false; sl.className='go'; sl.style.pointerEvents='none';
-    sl.innerHTML = `<div class="big">${state.jokerHit?'جوكر!':'تطابق!'}</div><div class="sm">${w?esc(w.name):''} ${state.jokerHit?'استخدم الجوكر':'أكمل التطابق'}</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
+    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">${w?esc(w.name):''} أكمل التطابق</div><div class="sm" style="font-size:28px;font-weight:700">+${state.gain}</div>`;
     if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
   } else sl.hidden = true;
 
   // reserve label & pile spot
-  const playing = ['play','slapped','dice'].includes(state.phase);
+  const playing = ['play','slapped','dice','reveal'].includes(state.phase);
+  // pile stakes: grows hotter as the pile gets bigger
+  const sk = $('#stake'), n = state.table.length;
+  sk.hidden = !(playing && n > 0);
+  sk.style.top = (L.pileY + L.ch + 18) + 'px';
+  $('#stakeN').textContent = n;
+  sk.classList.toggle('hot', n >= 4); sk.classList.toggle('fire', n >= 7);
+  if (n !== lastStake){ if (n > lastStake){ sk.classList.add('bump'); setTimeout(() => sk.classList.remove('bump'), 250); } lastStake = n; }
   const rl = $('#reserveLbl'); rl.hidden = !(playing && state.pool.length);
   Object.assign(rl.style, {left:'10px', width:L.cw+'px', top:(L.top+L.ch+6)+'px'}); rl.textContent = 'احتياط ' + state.pool.length;
   const ps = $('#pileSpot'); ps.style.display = playing ? 'block' : 'none';
@@ -563,7 +581,8 @@ function render(){
   if (tk !== turnKey){ turnKey = tk; turnLocal = Date.now(); const c = state.players[state.turn]; if (tk && c && c.id===myId){ try{navigator.vibrate&&navigator.vibrate(35)}catch(e){} } }
   renderCards(me);
 }
-let turnKey = '', turnLocal = 0;
+let turnKey = '', turnLocal = 0, lastStake = 0;
+const revealAt = {}, revealed = new Set();
 setInterval(() => {
   const tm = $('#timer'), on = state && state.phase==='play' && !state.players.every(p=>p.bot||p.off);
   tm.style.display = on ? 'block' : 'none';
@@ -621,7 +640,6 @@ function renderCards(me){
     e.querySelector('.cat').textContent = card.cat; e.querySelector('.cat').style.color = card.color;
     e.querySelector('b').textContent = card.label;
     e.querySelector('.face').style.borderTopColor = card.color;
-    e.classList.toggle('joker', !!card.joker);
     const tb = tabMap.get(id);
     e.querySelector('.tag').textContent = tb ? (P(tb[0].by)||{}).name || '' : '';
     if (drag && drag.id===id) continue;
@@ -638,7 +656,19 @@ function renderCards(me){
       const n = myHand.length, off = hi-(n-1)/2, gap = Math.min(L.cw*0.9, (L.W-L.cw-30)/Math.max(1,n-1));
       setPos(e, L.W/2-L.cw/2 + off*gap, L.handTop + Math.abs(off)*7, off*6, 1, 1, 600+hi, false); continue;
     }
-    if (tb){ const [c,i] = tb; setPos(e, L.W/2-L.cw/2 + (c.dx||0), L.pileY + (c.dy||0), c.rot, 1, 1, 100+i, false); continue; }
+    if (tb){
+      const [c,i] = tb;
+      let down = false;
+      if (!revealed.has(id)){
+        if (c.by === myId || i < state.table.length - 1) revealed.add(id);
+        else {
+          if (!revealAt[id]){ revealAt[id] = Date.now() + 520; setTimeout(render, 540); }
+          if (Date.now() < revealAt[id]) down = true;
+          else { revealed.add(id); e.classList.add('flip'); setTimeout(() => e.classList.remove('flip'), 420); }
+        }
+      }
+      setPos(e, L.W/2-L.cw/2 + (c.dx||0), L.pileY + (c.dy||0), c.rot, 1, 1, 100+i, down); continue;
+    }
     const ownerId = state.won[id] || (state.players.find(p => p.hand.includes(id))||{}).id;
     const a = avPos[ownerId] || {x:L.W/2, y:-L.ch};
     setPos(e, a.x-L.cw/2, a.y-L.ch/2, 0, .3, 0, 5, !state.won[id]);
