@@ -348,7 +348,8 @@ function newRound(){
   state.catIdx = ci;
   const cat = CATS[ci];
   const active = state.players.filter(p => !p.off);
-  const nTypes = Math.min(cat.items.length, active.length * 2);   // 8 cards per player
+  const nTypes = Math.min(cat.items.length, Math.max(8, active.length * 2));   // 8 cards per player, at least 32 in the deck
+  state.handSize = active.length <= 2 ? 5 : 4;
   const labels = shuffle(cat.items.slice()).slice(0, nTypes);
   state.cards = {}; const ids = [];
   labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t % COLORS.length], cat:cat.name}; ids.push(id); } });
@@ -359,7 +360,7 @@ function newRound(){
   state.phase = 'deal';
   setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
 }
-function lim(p){ return 4; }
+function lim(p){ return state.handSize || 4; }
 function endRound(){
   if (state.phase === 'end') return;
   state.phase = 'end';
