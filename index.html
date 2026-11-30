@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#12161F">
+<title>رمي — لعبة بطاقات جماعية</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#12161F;--panel:#1E2433;--line:#2E3648;--ink:#F4EFE6;--mute:#A7B0C0;--amber:#F5A524;--red:#B4232A;--cw:80px;--ch:112px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+body{position:fixed;inset:0;touch-action:none}
+button{font-family:inherit;font-size:17px;font-weight:700;border:0;border-radius:14px;height:52px;padding:0 18px;background:var(--amber);color:#12161F;cursor:pointer}
+button.ghost{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+input{font-family:inherit;font-size:17px;height:52px;border-radius:14px;border:1px solid var(--line);background:#0E121A;color:var(--ink);padding:0 14px;width:100%;user-select:text;-webkit-user-select:text}
+.panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:14px;z-index:3000;background:var(--bg)}
+.panel[hidden]{display:none}
+.panel .box{width:100%;max-width:380px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:44px;line-height:1}
+.mute{color:var(--mute);font-size:14px;line-height:1.6}
+.err{color:#FF8A8A;font-size:14px;min-height:20px}
+.plist{display:flex;flex-direction:column;gap:8px}
+.prow{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.dotc{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#fff;flex:none}
+.link{background:#0E121A;border:1px dashed var(--line);border-radius:12px;padding:10px 12px;font-size:13px;direction:ltr;word-break:break-all;color:var(--mute)}
+.row{display:flex;gap:10px}.row>*{flex:1}
+
+#bar{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 8px 6px;display:flex;justify-content:center;gap:6px;z-index:1500;pointer-events:none}
+.av{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:62px;padding:4px 6px;border-radius:12px;border:1.5px solid transparent}
+.av.turn{border-color:var(--amber);background:rgba(245,165,36,.12)}
+.av .dotc{width:32px;height:32px;font-size:14px}
+.av .nm{font-size:11px;max-width:70px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.av .st{font-size:10px;color:var(--mute)}
+#status{position:fixed;left:50%;transform:translateX(-50%);z-index:1400;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;pointer-events:none}
+#status.me{background:var(--amber);color:#12161F;border-color:var(--amber);font-weight:700}
+#handzone{position:fixed;left:10px;right:10px;border:2px dashed #3A4560;border-radius:18px;z-index:1;pointer-events:none;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;color:var(--mute);font-size:12px}
+#handzone[hidden]{display:none}
+#poolzone{position:fixed;left:6px;right:6px;border-radius:20px;background:#1A2030;border:1px solid var(--line);z-index:0;pointer-events:none}
+#poolzone[hidden]{display:none}
+
+.card{position:absolute;left:0;top:0;width:var(--cw);height:var(--ch);border-radius:12px;transition:transform .5s cubic-bezier(.2,.8,.25,1),opacity .4s;will-change:transform;touch-action:none;cursor:grab}
+.card .face,.card .back{position:absolute;inset:0;border-radius:12px}
+.card .face{background:var(--ink);color:#12161F;box-shadow:0 6px 16px rgba(0,0,0,.45);display:flex;flex-direction:column;justify-content:space-between;padding:8px 8px 6px;border-top:7px solid #888}
+.card .face .cat{font-size:10px;font-weight:700}
+.card .face b{font-size:calc(var(--cw) * .23);text-align:center;line-height:1.1}
+.card .face .tag{font-size:9px;color:#555;text-align:left;min-height:11px}
+.card .back{background:#2B3A67;box-shadow:0 4px 12px rgba(0,0,0,.45);outline:1.5px solid var(--ink);outline-offset:-6px;background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.06) 0 6px,transparent 6px 12px)}
+.card.down .face{display:none}
+.card:not(.down) .back{display:none}
+.card.dragging{cursor:grabbing}
+
+#slap{position:fixed;inset:0;z-index:2500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center}
+#slap[hidden]{display:none}
+#slap.go{background:rgba(180,35,42,.88);border:12px solid #FF6B6B;animation:pulse .5s ease-in-out infinite alternate}
+#slap.done{background:rgba(18,22,31,.7);pointer-events:none}
+#slap .big{font-size:64px;font-weight:700;line-height:1}
+#slap .sm{font-size:18px}
+@keyframes pulse{from{border-color:#FF6B6B}to{border-color:#FFFFFF}}
+#hostnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 4px);left:0;right:0;text-align:center;font-size:10px;color:#5C6680;z-index:1;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div id="table"></div>
+<div id="poolzone" hidden></div>
+<div id="handzone" hidden>اسحب البطاقات إلى هنا</div>
+<div id="bar"></div>
+<div id="status" hidden></div>
+<div id="slap" hidden></div>
+<div id="hostnote" hidden>أنت المضيف — لا تغلق هذه الصفحة</div>
+
+<div id="landing" class="panel">
+  <div class="box">
+    <h1>رمي</h1>
+    <div class="mute">لعبة بطاقات جماعية: اسحب، ارمِ بإصبعك، وإذا تطابقت البطاقتان اضرب الشاشة أسرع من الجميع.</div>
+    <input id="name" maxlength="14" placeholder="اسمك" autocomplete="off">
+    <button id="go">أنشئ غرفة</button>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<div id="lobby" class="panel" hidden>
+  <div class="box">
+    <h1 style="font-size:32px">الغرفة <span id="code"></span></h1>
+    <div id="shareWrap" class="box" style="gap:8px">
+      <div class="mute">أرسل هذا الرابط للاعبين:</div>
+      <div class="link" id="link"></div>
+      <div class="row"><button id="share">مشاركة الرابط</button><button class="ghost" id="copy">نسخ</button></div>
+    </div>
+    <div class="plist" id="plist"></div>
+    <div id="hostCtl" class="box" style="gap:8px">
+      <button id="start">ابدأ اللعب</button>
+      <button class="ghost" id="bot">أضف لاعباً آلياً (للتجربة)</button>
+      <div class="mute">أنت المضيف: أبقِ هذه الصفحة مفتوحة طوال اللعب.</div>
+    </div>
+    <div class="mute" id="waitMsg" hidden>بانتظار المضيف ليبدأ…</div>
+  </div>
+</div>
+
+<div id="end" class="panel" hidden>
+  <div class="box">
+    <div class="mute" id="endCat"></div>
+    <h1 style="font-size:36px" id="endTitle"></h1>
+    <div class="plist" id="score"></div>
+    <button id="again">جولة جديدة</button>
+    <div class="mute" id="endWait" hidden>بانتظار المضيف لبدء جولة جديدة…</div>
+  </div>
+</div>
+
+<script>
+const PREFIX = 'rami-cards-v1-';
+const COLORS = ['#3B5BDB','#E8590C','#0B7285','#7048E8','#C2255C','#2B8A3E'];
+const CATS = [
+  {name:'مدن', items:['بغداد','البصرة','أربيل','الموصل','النجف','كربلاء']},
+  {name:'أكلات', items:['دولمة','كباب','باچة','تشريب','مسگوف','كبة']},
+  {name:'حيوانات', items:['أسد','جمل','قطة','حصان','صقر','دلفين']},
+  {name:'أغراض البيت', items:['قنفة','ثلاجة','مروحة','سجادة','مكيف','استكان']},
+];
+const BOTNAMES = ['بوت علي','بوت زهراء','بوت حسن','بوت مريم','بوت كرار'];
+
+const $ = s => document.querySelector(s);
+const rnd = (a,b) => a + Math.random()*(b-a);
+const pick = a => a[Math.floor(Math.random()*a.length)];
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]} return a; };
+
+let peer=null, conns={}, hostConn=null, isHost=false, myId=null, state=null;
+const roomCode = new URLSearchParams(location.search).get('room');
+
+// ---------- landing ----------
+$('#name').value = localStorage.getItem('rami-name') || '';
+if (roomCode) $('#go').textContent = 'انضم إلى الغرفة ' + roomCode.toUpperCase();
+$('#go').onclick = () => {
+  const n = $('#name').value.trim();
+  if (!n) { $('#err').textContent = 'اكتب اسمك أولاً'; return; }
+  localStorage.setItem('rami-name', n);
+  $('#go').disabled = true; $('#go').textContent = 'جارٍ الاتصال…';
+  roomCode ? joinRoom(roomCode.toUpperCase(), n) : createRoom(n);
+};
+function fail(msg){ $('#landing').hidden=false; $('#err').textContent=msg; $('#go').disabled=false; $('#go').textContent = roomCode ? 'إعادة المحاولة' : 'أنشئ غرفة'; }
+
+// ---------- networking ----------
+function createRoom(name){
+  const code = Math.random().toString(36).slice(2,7).toUpperCase();
+  peer = new Peer(PREFIX + code);
+  peer.on('open', id => {
+    isHost = true; myId = id;
+    state = {code, hostId:id, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
+    addPlayer(id, name, false);
+    setInterval(botTick, 600);
+    broadcast();
+  });
+  peer.on('connection', c => {
+    c.on('open', () => { conns[c.peer] = c; c.send(state); });
+    c.on('data', d => handle(c.peer, d));
+    c.on('close', () => { delete conns[c.peer]; leave(c.peer); });
+  });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { peer.destroy(); createRoom(name); }
+    else if (!state) fail('تعذّر إنشاء الغرفة: ' + e.type);
+  });
+}
+function joinRoom(code, name){
+  peer = new Peer();
+  const t = setTimeout(() => { if(!state) fail('لم يتم الاتصال. تأكد أن المضيف فاتح الصفحة، أو جرّب شبكة واي فاي أخرى.'); }, 15000);
+  peer.on('open', id => {
+    myId = id;
+    hostConn = peer.connect(PREFIX + code, {reliable:true});
+    hostConn.on('open', () => hostConn.send({t:'join', name}));
+    hostConn.on('data', s => { clearTimeout(t); state = s; render(); });
+    hostConn.on('close', () => { state=null; fail('انقطع الاتصال بالمضيف.'); });
+  });
+  peer.on('error', e => { clearTimeout(t); fail(e.type==='peer-unavailable' ? 'الغرفة غير موجودة أو أغلق المضيف الصفحة.' : 'خطأ في الاتصال: '+e.type); });
+}
+function send(m){ if (isHost) handle(myId, m); else if (hostConn && hostConn.open) hostConn.send(m); }
+function broadcast(){ for (const c of Object.values(conns)) if (c.open) c.send(state); render(); }
+
+// ---------- host logic ----------
+function P(id){ return state.players.find(p => p.id === id); }
+function addPlayer(id, name, bot){
+  if (state.players.length >= 6) return;
+  state.players.push({id, name, bot, hand:[], score:0, color:COLORS[state.players.length % COLORS.length], off:false});
+}
+function leave(id){
+  const p = P(id); if (!p) return;
+  if (state.phase === 'lobby') state.players = state.players.filter(x => x.id !== id);
+  else { p.off = true; p.hand = []; if (state.phase==='play' && state.players[state.turn]===p) advance(); checkDrawDone(); }
+  broadcast();
+}
+function newRound(){
+  state.round++; state.catIdx = (state.catIdx + 1) % CATS.length;
+  const cat = CATS[state.catIdx];
+  const active = state.players.filter(p => !p.off);
+  const labels = shuffle(cat.items.slice()).slice(0, active.length);
+  state.cards = {}; const ids = [];
+  labels.forEach((lab, t) => { for (let k=0;k<4;k++){ const id = 'r'+state.round+'c'+t+'_'+k; state.cards[id] = {id, type:t, label:lab, color:COLORS[t], cat:cat.name}; ids.push(id); } });
+  shuffle(ids);
+  state.pool = ids.map(id => ({id, tx:Math.random(), ty:Math.random(), rot:rnd(-28,28)}));
+  state.table = []; state.won = {}; state.slapWinner = null;
+  state.players.forEach(p => p.hand = []);
+  state.turn = state.players.findIndex(p => !p.off);
+  state.phase = 'deal';
+  setTimeout(() => { if (state.phase==='deal'){ state.phase='draw'; broadcast(); } }, 1400);
+}
+function checkDrawDone(){
+  if (state.phase !== 'draw') return;
+  const active = state.players.filter(p => !p.off);
+  if (state.pool.length === 0 || active.every(p => p.hand.length >= 4)) { state.pool = []; state.phase = 'play'; }
+}
+function advance(){
+  const n = state.players.length;
+  for (let k=1;k<=n;k++){ const i = (state.turn + k) % n; const p = state.players[i]; if (!p.off && p.hand.length) { state.turn = i; return; } }
+  state.phase = 'end';
+}
+function handle(pid, m){
+  if (!state) return;
+  const p = P(pid);
+  switch (m.t) {
+    case 'join': if (!p && state.phase==='lobby') addPlayer(pid, String(m.name||'لاعب').slice(0,14), false); break;
+    case 'bot': if (pid===state.hostId && state.phase==='lobby' && state.players.length<6) addPlayer('bot'+Date.now()+Math.random(), BOTNAMES[state.players.filter(x=>x.bot).length % BOTNAMES.length], true); break;
+    case 'start': case 'again':
+      if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
+    case 'claim': {
+      if (state.phase!=='draw' || !p || p.hand.length>=4) break;
+      const i = state.pool.findIndex(c => c.id===m.id); if (i<0) break;
+      state.pool.splice(i,1); p.hand.push(m.id); checkDrawDone(); break;
+    }
+    case 'throw': {
+      if (state.phase!=='play' || !p || state.players[state.turn]!==p || !p.hand.includes(m.id)) break;
+      p.hand = p.hand.filter(x => x!==m.id);
+      const prev = state.table[state.table.length-1];
+      state.table.push({id:m.id, tx:clamp01(m.tx), ty:clamp01(m.ty), rot:+m.rot||0, by:pid});
+      if (prev && state.cards[prev.id].type === state.cards[m.id].type) {
+        state.phase='slap'; state.slapAt=Date.now(); state.matchBy=pid;
+        const at = state.slapAt;
+        setTimeout(() => { if (state.phase==='slap' && state.slapAt===at){ state.phase='play'; advance(); broadcast(); } }, 6000);
+      } else advance();
+      break;
+    }
+    case 'slap': {
+      if (state.phase!=='slap' || !p) break;
+      state.gain = state.table.length; p.score += state.gain;
+      state.table.forEach(c => state.won[c.id] = pid); state.table = [];
+      state.phase='slapped'; state.slapWinner = pid;
+      setTimeout(() => { if (state.phase==='slapped'){ state.phase='play'; advance(); broadcast(); } }, 1800);
+      break;
+    }
+  }
+  broadcast();
+}
+const clamp01 = v => Math.max(0, Math.min(1, +v || 0));
+let botBusy=false, botSlapFor=0;
+function botTick(){
+  if (!state) return;
+  const bots = state.players.filter(p => p.bot && !p.off);
+  if (state.phase==='draw') bots.forEach(b => { if (b.hand.length<4 && state.pool.length && Math.random()<.5) handle(b.id,{t:'claim', id:pick(state.pool).id}); });
+  if (state.phase==='play' && !botBusy){
+    const cur = state.players[state.turn];
+    if (cur && cur.bot && cur.hand.length){ botBusy=true; setTimeout(() => { botBusy=false; if (state.phase==='play' && state.players[state.turn]===cur && cur.hand.length) handle(cur.id,{t:'throw', id:pick(cur.hand), tx:rnd(.2,.8), ty:rnd(.2,.8), rot:rnd(-30,30)}); }, rnd(800,1600)); }
+  }
+  if (state.phase==='slap' && botSlapFor!==state.slapAt){
+    botSlapFor = state.slapAt; const at = state.slapAt;
+    bots.forEach(b => setTimeout(() => { if (state.phase==='slap' && state.slapAt===at) handle(b.id,{t:'slap'}); }, rnd(900,2600)));
+  }
+}
+
+// ---------- layout & rendering ----------
+const els = {}; let L = {}; let avPos = {}; let drag = null; let lastSlap = 0; let slapSent = 0;
+function layout(){
+  const W = innerWidth, H = innerHeight;
+  const cw = Math.min(W*0.2, 92), ch = cw*1.4;
+  const top = 96, handTop = H - ch - 30;
+  L = {W,H,cw,ch,top,handTop,poolBottom:Math.min(H*0.52, handTop-40), tableBottom:handTop-14};
+  document.documentElement.style.setProperty('--cw', cw+'px');
+  document.documentElement.style.setProperty('--ch', ch+'px');
+}
+addEventListener('resize', () => { layout(); render(); });
+layout();
+
+function render(){
+  if (!state) return;
+  $('#landing').hidden = true;
+  const me = P(myId);
+  const host = state.hostId === myId;
+
+  // lobby
+  $('#lobby').hidden = state.phase!=='lobby';
+  if (state.phase==='lobby'){
+    $('#code').textContent = state.code;
+    const url = location.origin + location.pathname + '?room=' + state.code;
+    $('#link').textContent = url;
+    $('#share').onclick = () => navigator.share ? navigator.share({title:'رمي', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
+    $('#copy').onclick = () => copy(url);
+    $('#plist').innerHTML = state.players.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div>${esc(p.name)}${p.id===state.hostId?' · المضيف':''}${p.id===myId?' (أنت)':''}</div></div>`).join('');
+    $('#hostCtl').hidden = !host; $('#waitMsg').hidden = host;
+    $('#start').disabled = state.players.length < 2;
+    $('#start').textContent = state.players.length < 2 ? 'تحتاج لاعبين على الأقل' : `ابدأ اللعب (${state.players.length})`;
+    $('#start').onclick = () => send({t:'start'});
+    $('#bot').onclick = () => send({t:'bot'});
+  }
+
+  // end
+  $('#end').hidden = state.phase!=='end';
+  if (state.phase==='end'){
+    const ranked = state.players.slice().sort((a,b) => b.score-a.score);
+    $('#endCat').textContent = 'نهاية جولة ' + (CATS[state.catIdx]||{}).name;
+    $('#endTitle').textContent = 'الفائز: ' + ranked[0].name;
+    $('#score').innerHTML = ranked.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0])}</div><div style="flex:1">${esc(p.name)}</div><b>${p.score}</b></div>`).join('');
+    $('#again').hidden = !host; $('#endWait').hidden = host;
+    $('#again').onclick = () => send({t:'again'});
+  }
+
+  // bar
+  const inGame = !['lobby'].includes(state.phase);
+  $('#bar').innerHTML = inGame ? state.players.map((p,i) => `<div class="av ${state.phase==='play'&&state.turn===i?'turn':''}" data-id="${p.id}" style="${p.off?'opacity:.35':''}"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div class="nm">${esc(p.name)}${p.id===myId?' (أنت)':''}</div><div class="st">يد ${p.hand.length} · ${p.score} نقطة</div></div>`).join('') : '';
+  avPos = {};
+  document.querySelectorAll('.av').forEach(el => { const r = el.querySelector('.dotc').getBoundingClientRect(); avPos[el.dataset.id] = {x:r.left+r.width/2, y:r.top+r.height/2}; });
+
+  // zones
+  $('#poolzone').hidden = !(state.phase==='draw' || state.phase==='deal');
+  Object.assign($('#poolzone').style, {top:(L.top-8)+'px', height:(L.poolBottom-L.top+16)+'px'});
+  $('#handzone').hidden = state.phase!=='draw';
+  Object.assign($('#handzone').style, {top:(L.handTop-14)+'px', bottom:'8px'});
+
+  // status
+  const st = $('#status'); st.hidden = !['deal','draw','play'].includes(state.phase); st.classList.remove('me');
+  st.style.top = (state.phase==='play' ? L.handTop - 44 : L.poolBottom + 18) + 'px';
+  if (state.phase==='deal') st.textContent = 'جمع البطاقات وخلطها…';
+  if (state.phase==='draw') st.textContent = me && me.hand.length>=4 ? 'بانتظار الباقين…' : `اسحب بطاقة مقلوبة إلى يدك (${me?me.hand.length:0}/4)`;
+  if (state.phase==='play'){
+    const cur = state.players[state.turn];
+    if (cur && cur.id===myId){ st.textContent = 'دورك — ارمِ بطاقة بإصبعك'; st.classList.add('me'); }
+    else st.textContent = 'دور ' + (cur?cur.name:'');
+  }
+
+  // slap overlay
+  const sl = $('#slap');
+  if (state.phase==='slap'){
+    sl.hidden=false; sl.className='go';
+    const by = P(state.matchBy);
+    sl.innerHTML = `<div class="big">تطابق!</div><div class="sm">اضرب الشاشة بسرعة</div><div class="sm" style="opacity:.8">${by?esc(by.name)+' رمى البطاقة':''}</div>`;
+    if (lastSlap !== state.slapAt){ lastSlap = state.slapAt; try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){} }
+  } else if (state.phase==='slapped'){
+    const w = P(state.slapWinner);
+    sl.hidden=false; sl.className='done';
+    sl.innerHTML = `<div class="big" style="font-size:40px">${w?esc(w.name):''}</div><div class="sm">أخذ الكومة +${state.gain}</div>`;
+  } else sl.hidden = true;
+
+  renderCards(me);
+}
+$('#slap').addEventListener('pointerdown', () => { if (state && state.phase==='slap' && slapSent!==state.slapAt){ slapSent = state.slapAt; send({t:'slap'}); } });
+
+function cardEl(id){
+  let e = els[id];
+  if (!e){
+    e = document.createElement('div'); e.className='card down'; e.dataset.id=id;
+    e.innerHTML = '<div class="face"><span class="cat"></span><b></b><span class="tag"></span></div><div class="back"></div>';
+    e.addEventListener('pointerdown', onDown);
+    e.style.transition='none';
+    e.style.transform = `translate(${L.W/2-L.cw/2}px,${L.H+20}px)`;
+    $('#table').appendChild(e); void e.offsetWidth; e.style.transition='';
+    els[id] = e;
+  }
+  return e;
+}
+function setPos(e,x,y,r,s,o,z,down){
+  e.style.transform = `translate(${x}px,${y}px) rotate(${r}deg) scale(${s})`;
+  e.style.opacity = o; e.style.zIndex = z; e.classList.toggle('down', down);
+}
+function poolXY(c){ return {x:10 + c.tx*(L.W-L.cw-20), y:L.top + c.ty*(L.poolBottom-L.ch-L.top)}; }
+function tableXY(c){ return {x:10 + c.tx*(L.W-L.cw-20), y:L.top + c.ty*(L.tableBottom-L.ch-L.top)}; }
+
+function renderCards(me){
+  for (const id in els) if (!state.cards[id]) { els[id].remove(); delete els[id]; }
+  if (state.phase==='lobby') return;
+  const myHand = me ? me.hand : [];
+  const poolMap = new Map(state.pool.map((c,i) => [c.id,[c,i]]));
+  const tabMap = new Map(state.table.map((c,i) => [c.id,[c,i]]));
+  let k = 0;
+  for (const id in state.cards){
+    const card = state.cards[id], e = cardEl(id);
+    e.querySelector('.cat').textContent = card.cat; e.querySelector('.cat').style.color = card.color;
+    e.querySelector('b').textContent = card.label;
+    e.querySelector('.face').style.borderTopColor = card.color;
+    const tb = tabMap.get(id);
+    e.querySelector('.tag').textContent = tb ? (P(tb[0].by)||{}).name || '' : '';
+    if (drag && drag.id===id) continue;
+    k++;
+    if (state.phase==='deal'){ setPos(e, L.W/2-L.cw/2 + rnd(-4,4), L.H*0.32 - k*0.6, rnd(-6,6), 1, 1, 10+k, true); continue; }
+    if (poolMap.has(id)){ const [c,i] = poolMap.get(id); const p = poolXY(c); setPos(e,p.x,p.y,c.rot,1,1,10+i,true); continue; }
+    const hi = myHand.indexOf(id);
+    if (hi>=0){
+      const n = myHand.length, off = hi-(n-1)/2, gap = Math.min(L.cw*0.9, (L.W-L.cw-30)/Math.max(1,n-1));
+      setPos(e, L.W/2-L.cw/2 + off*gap, L.handTop + Math.abs(off)*7, off*6, 1, 1, 600+hi, false); continue;
+    }
+    if (tb){ const [c,i] = tb; const p = tableXY(c); setPos(e,p.x,p.y,c.rot,1,1,100+i,false); continue; }
+    const ownerId = state.won[id] || (state.players.find(p => p.hand.includes(id))||{}).id;
+    const a = avPos[ownerId] || {x:L.W/2, y:-L.ch};
+    setPos(e, a.x-L.cw/2, a.y-L.ch/2, 0, .3, 0, 5, !state.won[id]);
+  }
+}
+
+// ---------- drag & throw ----------
+function where(id){
+  if (state.pool.some(c=>c.id===id)) return 'pool';
+  const me = P(myId); if (me && me.hand.includes(id)) return 'hand';
+  return 'other';
+}
+function onDown(ev){
+  if (!state || drag) return;
+  const id = ev.currentTarget.dataset.id, w = where(id), me = P(myId);
+  let kind = null;
+  if (state.phase==='draw' && w==='pool' && me && me.hand.length<4) kind='claim';
+  if (state.phase==='play' && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
+  if (!kind) return;
+  ev.preventDefault();
+  const e = ev.currentTarget, r = e.getBoundingClientRect();
+  drag = {id, e, kind, ox: ev.clientX - (r.left + r.width/2), oy: ev.clientY - (r.top + r.height/2), pts:[]};
+  e.style.transition='none'; e.style.zIndex=2000; e.classList.add('dragging');
+  moveTo(ev);
+}
+function moveTo(ev){
+  const x = ev.clientX - drag.ox - L.cw/2, y = ev.clientY - drag.oy - L.ch/2;
+  drag.x = x; drag.y = y;
+  drag.pts.push({x, y, t:performance.now()}); if (drag.pts.length>6) drag.pts.shift();
+  drag.e.style.transform = `translate(${x}px,${y}px) rotate(0deg) scale(1.1)`;
+}
+addEventListener('pointermove', ev => { if (drag) moveTo(ev); });
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', endDrag);
+function endDrag(){
+  if (!drag) return;
+  const d = drag; drag = null;
+  d.e.classList.remove('dragging');
+  d.e.style.transition = 'transform .45s cubic-bezier(.15,.85,.3,1), opacity .4s';
+  setTimeout(() => d.e.style.transition='', 500);
+  const now = performance.now(), recent = d.pts.filter(p => now-p.t < 120);
+  let vx=0, vy=0;
+  if (recent.length>1){ const a=recent[0], b=recent[recent.length-1], dt=Math.max(16,b.t-a.t); vx=(b.x-a.x)/dt; vy=(b.y-a.y)/dt; }
+  const me = P(myId);
+  if (d.kind==='claim'){
+    if (d.y + L.ch/2 > L.handTop - L.ch*0.35){
+      if (!isHost){ const i = state.pool.findIndex(c=>c.id===d.id); if (i>=0){ state.pool.splice(i,1); me.hand.push(d.id); } }
+      send({t:'claim', id:d.id});
+    }
+    render(); return;
+  }
+  // throw
+  const released = d.y + L.ch/2 < L.handTop - 10;
+  if (!released && vy > -0.6){ render(); return; }
+  let x = d.x + vx*200, y = d.y + vy*200;
+  x = Math.max(10, Math.min(L.W-L.cw-10, x));
+  y = Math.max(L.top, Math.min(L.tableBottom-L.ch, y));
+  const tx = (x-10)/(L.W-L.cw-20), ty = (y-L.top)/Math.max(1, L.tableBottom-L.ch-L.top);
+  const rot = Math.max(-40, Math.min(40, rnd(-12,12) + vx*18));
+  if (!isHost){ me.hand = me.hand.filter(h=>h!==d.id); state.table.push({id:d.id, tx, ty, rot, by:myId}); }
+  send({t:'throw', id:d.id, tx, ty, rot});
+  render();
+}
+
+// ---------- utils ----------
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function copy(t){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { $('#copy').textContent='تم النسخ'; setTimeout(()=>$('#copy').textContent='نسخ',1500); }).catch(() => prompt('انسخ الرابط:', t)); }
+</script>
+</body>
+</html>
