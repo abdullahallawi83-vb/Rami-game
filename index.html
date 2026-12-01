@@ -409,6 +409,9 @@ function setTurn(i){
   state.turn = i; state.turnAt = Date.now();
   const p = state.players[i];
   state.refill = (p && !p.hand.length && state.pool.length) ? p.id : null;
+  // fair share of the reserve: split what's left equally between active players
+  const n = state.players.filter(q => !q.off).length || 1;
+  state.refillLeft = state.refill ? Math.min(lim(p), Math.max(1, Math.floor(state.pool.length / n))) : 0;
 }
 function checkDrawDone(){
   if (state.phase !== 'draw') return;
@@ -445,12 +448,12 @@ function handle(pid, m){
     case 'claim': {
       if (!p) break;
       const drawing = state.phase==='draw' && p.hand.length<lim(p);
-      const refilling = state.phase==='play' && state.refill===pid && p.hand.length<lim(p);
+      const refilling = state.phase==='play' && state.refill===pid && p.hand.length<lim(p) && state.refillLeft > 0;
       if (!drawing && !refilling) break;
       const i = state.pool.findIndex(c => c.id===m.id); if (i<0) break;
       state.pool.splice(i,1); p.hand.push(m.id);
       if (drawing) checkDrawDone();
-      if (refilling && (p.hand.length>=lim(p) || !state.pool.length)) { state.refill = null; state.turnAt = Date.now(); }
+      if (refilling){ state.refillLeft--; if (state.refillLeft <= 0 || p.hand.length>=lim(p) || !state.pool.length) { state.refill = null; state.refillLeft = 0; state.turnAt = Date.now(); } }
       break;
     }
     case 'throw': {
@@ -608,7 +611,7 @@ function render(){
   if (state.phase==='play'){
     const cur = state.players[state.turn];
     if (outMe){ st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة'; }
-    else if (refillMe){ st.textContent = `يدك فارغة — اسحب من الاحتياط (${me.hand.length}/${lim(me)})`; st.classList.add('me'); }
+    else if (refillMe){ st.textContent = `يدك فارغة — اسحب ${state.refillLeft} من الاحتياط (حصتك)`; st.classList.add('me'); }
     else if (cur && cur.id===myId){
       const top = state.table[state.table.length-1];
       const has = top && me.hand.some(id => state.cards[id].type === state.cards[top.id].type);
@@ -795,7 +798,7 @@ function onDown(ev){
   const id = ev.currentTarget.dataset.id, w = where(id), me = P(myId);
   let kind = null;
   if (state.phase==='draw' && w==='pool' && me && me.hand.length<lim(me)) kind='claim';
-  if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<lim(me)) kind='claim';
+  if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<lim(me) && state.refillLeft>0) kind='claim';
   if (state.phase==='play' && state.refill!==myId && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
   if (!kind) return;
   ev.preventDefault();
@@ -825,7 +828,7 @@ function endDrag(){
   const me = P(myId);
   if (d.kind==='claim'){
     if (d.y + L.ch/2 > L.handTop - L.ch*0.35){
-      if (!isHost){ const i = state.pool.findIndex(c=>c.id===d.id); if (i>=0){ state.pool.splice(i,1); me.hand.push(d.id); } }
+      if (!isHost){ const i = state.pool.findIndex(c=>c.id===d.id); if (i>=0){ state.pool.splice(i,1); me.hand.push(d.id); if (state.phase==="play") state.refillLeft--; } }
       send({t:'claim', id:d.id});
     }
     render(); return;
