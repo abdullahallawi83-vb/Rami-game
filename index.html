@@ -553,7 +553,7 @@ function render(){
     $('#code').textContent = state.code;
     const url = location.origin + location.pathname + '?room=' + state.code + '&b=' + (state.broker||0);
     $('#link').textContent = url;
-    $('#share').onclick = () => navigator.share ? navigator.share({title:'طمع', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
+    $('#share').onclick = () => window.Android && Android.share ? Android.share('تعال العب طمع معنا: ' + url) : navigator.share ? navigator.share({title:'طمع', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
     $('#copy').onclick = () => copy(url);
     $('#plist').innerHTML = state.players.map(p => `<div class="prow"><div class="dotc" style="background:${p.color}">${esc(p.name[0]||'?')}</div><div>${esc(p.name)}${p.id===state.hostId?' · المضيف':''}${p.id===myId?' (أنت)':''}</div></div>`).join('');
     $('#hostCtl').hidden = !host; $('#waitMsg').hidden = host;
@@ -692,7 +692,7 @@ function shareResult(){
   lines.push('النقاط: ' + state.players.slice().sort((a,b)=>b.score-a.score).map(p => p.name + ' ' + p.score).join(' · '));
   lines.push('تحداني: ' + location.origin + location.pathname);
   const text = lines.join('\n');
-  if (navigator.share) navigator.share({text}).catch(()=>{}); else (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { $('#shareRes').textContent = 'تم النسخ'; setTimeout(() => $('#shareRes').textContent = 'شارك', 1500); }).catch(() => prompt('انسخ:', text));
+  if (window.Android && Android.share) Android.share(text); else if (navigator.share) navigator.share({text}).catch(()=>{}); else (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { $('#shareRes').textContent = 'تم النسخ'; setTimeout(() => $('#shareRes').textContent = 'شارك', 1500); }).catch(() => prompt('انسخ:', text));
 }
 const revealAt = {}, revealed = new Set();
 setInterval(() => {
