@@ -137,7 +137,7 @@ h1{font-weight:700;letter-spacing:-.5px}
 
 <div id="table"></div>
 <div id="poolzone" hidden></div>
-<div id="handzone" hidden>اسحب البطاقات إلى هنا</div>
+<div id="handzone" hidden>بطاقاتك ستنزل هنا</div>
 <div id="bar"></div>
 <div id="status" hidden></div>
 <div id="slap" hidden></div>
@@ -445,6 +445,21 @@ function handle(pid, m){
     case 'bot': if (pid===state.hostId && state.phase==='lobby' && state.players.length<6) addPlayer('bot'+Date.now()+Math.random(), BOTNAMES[state.players.filter(x=>x.bot).length % BOTNAMES.length], true); break;
     case 'start': case 'again':
       if (pid===state.hostId && (state.phase==='lobby'||state.phase==='end') && state.players.filter(x=>!x.off).length>=2) newRound(); break;
+    case 'claimAll': {
+      if (!p) break;
+      const drawing = state.phase==='draw' && p.hand.length<lim(p);
+      const refilling = state.phase==='play' && state.refill===pid && state.refillLeft > 0;
+      if (!drawing && !refilling) break;
+      let n = drawing ? lim(p) - p.hand.length : Math.min(state.refillLeft, lim(p) - p.hand.length);
+      while (n-- > 0 && state.pool.length){
+        const i = Math.floor(Math.random()*state.pool.length);
+        p.hand.push(state.pool.splice(i,1)[0].id);
+      }
+      if (drawing) checkDrawDone();
+      if (refilling){ state.refill = null; state.refillLeft = 0; state.turnAt = Date.now(); }
+      try { navigator.vibrate && pid===myId && navigator.vibrate(25); } catch(e){}
+      break;
+    }
     case 'claim': {
       if (!p) break;
       const drawing = state.phase==='draw' && p.hand.length<lim(p);
@@ -607,11 +622,11 @@ function render(){
   st.style.top = (state.phase==='play' ? L.handTop - 44 : L.poolBottom + 18) + 'px';
   if (state.phase==='deal') st.textContent = 'جمع البطاقات وخلطها…';
   if (state.phase==='draw' && outMe) st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة';
-  else if (state.phase==='draw') st.textContent = me && me.hand.length>=lim(me) ? 'بانتظار الباقين…' : `اسحب بطاقة مقلوبة إلى يدك (${me?me.hand.length:0}/${lim(me)})`;
+  else if (state.phase==='draw') st.textContent = me && me.hand.length>=lim(me) ? 'بانتظار الباقين…' : `اضغط على البطاقات لتسحب ${lim(me)} بطاقات`;
   if (state.phase==='play'){
     const cur = state.players[state.turn];
     if (outMe){ st.textContent = 'انقطع اتصالك — تعود مع الجولة القادمة'; }
-    else if (refillMe){ st.textContent = `يدك فارغة — اسحب ${state.refillLeft} من الاحتياط (حصتك)`; st.classList.add('me'); }
+    else if (refillMe){ st.textContent = `يدك فارغة — اضغط الاحتياط لتسحب ${state.refillLeft}`; st.classList.add('me'); }
     else if (cur && cur.id===myId){
       const top = state.table[state.table.length-1];
       const has = top && me.hand.some(id => state.cards[id].type === state.cards[top.id].type);
@@ -662,7 +677,7 @@ function render(){
   if (tk !== turnKey){ turnKey = tk; turnLocal = Date.now(); const c = state.players[state.turn]; if (tk && c && c.id===myId){ try{navigator.vibrate&&navigator.vibrate(35)}catch(e){} } }
   renderCards(me);
 }
-let turnKey = '', turnLocal = 0, lastStake = 0;
+let turnKey = '', turnLocal = 0, lastStake = 0, lastClaimAll = 0;
 function loadRiv(){ try { return JSON.parse(localStorage.getItem('rami-rivals')||'{}'); } catch(e){ return {}; } }
 function recordRivals(){
   const key = state.code + ':' + (state.matchNo||1) + ':' + state.round;
@@ -801,6 +816,7 @@ function onDown(ev){
   if (state.phase==='play' && state.refill===myId && w==='pool' && me.hand.length<lim(me) && state.refillLeft>0) kind='claim';
   if (state.phase==='play' && state.refill!==myId && w==='hand' && state.players[state.turn] && state.players[state.turn].id===myId) kind='throw';
   if (!kind) return;
+  if (kind==='claim'){ ev.preventDefault(); if (Date.now() - lastClaimAll > 700){ lastClaimAll = Date.now(); send({t:'claimAll'}); } return; }
   ev.preventDefault();
   const e = ev.currentTarget, r = e.getBoundingClientRect();
   drag = {id, e, kind, ox: ev.clientX - (r.left + r.width/2), oy: ev.clientY - (r.top + r.height/2), pts:[]};
