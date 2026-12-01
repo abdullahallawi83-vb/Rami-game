@@ -237,58 +237,68 @@ $('#go').onclick = () => {
 };
 function fail(msg){ $('#landing').hidden=false; $('#err').textContent=msg; $('#go').disabled=false; $('#go').textContent = roomCode ? 'إعادة المحاولة' : 'أنشئ غرفة'; }
 
-// ---------- networking (MQTT relay, heartbeats, host migration) ----------
-const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+// ---------- networking: 3 relay servers in parallel, heartbeats, host migration ----------
+// every device connects to all relays at once and uses whichever work — one down/blocked relay no longer breaks the room
+const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
 const NS = 'rami-game-v2/';
-let client = null, base = '', hostTimer = null, myName = '';
-let lastStateAt = 0, connectedAt = 0, verifying = false, lastBcast = 0;
+let clients = [], base = '', hostTimer = null, myName = '';
+let lastStateAt = 0, connectedAt = 0, verifying = false, lastBcast = 0, aidN = 0;
 const seen = {};                       // host-side: last time each player was heard from
-const MQ = {reconnectPeriod:1500, connectTimeout:7000, clean:true, keepalive:15};
-function newClient(i){ return mqtt.connect(BROKERS[i], Object.assign({clientId:'rami_'+myId+'_'+Math.random().toString(36).slice(2,6)}, MQ)); }
+const seenAid = new Set();             // host-side: actions already handled (they arrive once per relay)
+const MQ = {reconnectPeriod:2000, connectTimeout:8000, clean:true, keepalive:15};
+const anyConnected = () => clients.some(c => c.connected);
 
-function connectRoom(code, bi, onFail){
-  base = NS + code;
-  client = newClient(bi);
-  let first = true;
-  const t = setTimeout(() => { if (first && onFail){ client.end(true); onFail(); } }, 9000);
-  client.on('connect', () => {
-    clearTimeout(t); first = false; connectedAt = Date.now();
-    client.subscribe([base + '/state', base + '/act'], {qos:1});
-    if (isHost){
-      // after (re)connecting, listen briefly: another player may have taken over hosting
-      verifying = true;
-      setTimeout(() => { verifying = false; if (isHost) broadcast(); }, 1500);
-    } else pub({t:'join', name:myName});
-  });
-  client.on('message', (tp, buf) => {
-    let m; try { m = JSON.parse(buf.toString()); } catch(e){ return; }
-    if (tp === base + '/act'){ if (isHost && !verifying && state) handle(m.from, m); return; }
-    if (tp !== base + '/state' || !m || !m.players) return;
-    lastStateAt = Date.now();
-    if (isHost){
-      if (m.hostId !== myId && ((m.seq||0) > (state.seq||0) || ((m.seq||0) === (state.seq||0) && m.hostId < myId))){
-        isHost = false; state = m; render();          // someone else hosts now → become a player
-      }
-      return;
+function onRelayMessage(tp, buf){
+  let m; try { m = JSON.parse(buf.toString()); } catch(e){ return; }
+  if (tp === base + '/act'){
+    if (!isHost || verifying || !state) return;
+    if (m.aid){ if (seenAid.has(m.aid)) return; seenAid.add(m.aid); if (seenAid.size > 3000) seenAid.clear(); }
+    handle(m.from, m); return;
+  }
+  if (tp !== base + '/state' || !m || !m.players) return;
+  if (state && m.hostId === state.hostId && (m.seq||0) <= (state.seq||0) && !isHost) { lastStateAt = Date.now(); return; }  // duplicate from another relay
+  lastStateAt = Date.now();
+  if (isHost){
+    if (m.hostId !== myId && ((m.seq||0) > (state.seq||0) || ((m.seq||0) === (state.seq||0) && m.hostId < myId))){
+      isHost = false; state = m; render();          // someone else hosts now → become a player
     }
-    state = m;
-    if (!P(myId)) pub({t:'join', name:myName});
-    render();
+    return;
+  }
+  state = m;
+  if (!P(myId)) pub({t:'join', name:myName});
+  render();
+}
+function connectRoom(code){
+  base = NS + code;
+  clients = BROKERS.map(url => {
+    let c;
+    try { c = mqtt.connect(url, Object.assign({clientId:'rami_'+myId+'_'+Math.random().toString(36).slice(2,6)}, MQ)); }
+    catch(e){ return {connected:false, publish(){}, reconnect(){}, end(){}}; }
+    c.on('connect', () => {
+      if (!connectedAt) connectedAt = Date.now();
+      c.subscribe([base + '/state', base + '/act'], {qos:1});
+      if (isHost){
+        verifying = true;     // listen briefly: another player may have taken over hosting
+        setTimeout(() => { verifying = false; if (isHost) broadcast(); }, 1500);
+      } else pub({t:'join', name:myName});
+      setNetMsg('');
+    });
+    c.on('message', onRelayMessage);
+    c.on('error', () => {});
+    return c;
   });
 }
+function setNetMsg(t){ const e = $('#err'); if (e && !state) e.textContent = t; }
 function startHost(){ if (!hostTimer) hostTimer = setInterval(hostTick, 500); }
 function createRoom(name){
   const code = Math.random().toString(36).slice(2,7).toUpperCase();
   isHost = true;
   state = {code, hostId:myId, seq:0, broker:0, phase:'lobby', players:[], cards:{}, pool:[], table:[], won:{}, turn:0, turnAt:0, round:0, catIdx:-1, slapAt:0, slapWinner:null, gain:0};
   addPlayer(myId, name, false);
-  (function tryB(i){
-    if (i >= BROKERS.length){ state = null; isHost = false; return fail('تعذّر الاتصال بالخادم. تأكد من الإنترنت وحاول مجدداً.'); }
-    state.broker = i;
-    connectRoom(code, i, () => tryB(i+1));
-    history.replaceState(null, '', '?room=' + code + '&b=' + i);
-    startHost();
-  })(0);
+  connectRoom(code);
+  history.replaceState(null, '', '?room=' + code);
+  startHost(); render();
+  setTimeout(() => { if (!anyConnected()) { $('#net').hidden = false; } }, 9000);
 }
 function normalizePhase(){
   // timers die with the old host — move any timed phase forward
@@ -303,7 +313,7 @@ function resumeHost(saved){
   isHost = true; state = saved; myName = (P(myId)||{}).name || myName;
   state.players.forEach(p => seen[p.id] = Date.now());
   normalizePhase();
-  connectRoom(state.code, state.broker || 0, null);
+  connectRoom(state.code);
   startHost(); render();
 }
 function takeOver(){
@@ -317,29 +327,38 @@ function takeOver(){
 }
 function joinRoom(code, name){
   myName = name;
-  connectRoom(code, brokerIdx, null);
-  setTimeout(() => { if (!state) fail('لم يتم العثور على الغرفة. تأكد من الرابط وأن المضيف أنشأ الغرفة.'); }, 12000);
+  connectRoom(code);
+  setNetMsg('جارٍ الاتصال بخادم اللعبة…');
+  setTimeout(() => { if (!state && anyConnected()) setNetMsg('تم الاتصال… بانتظار الغرفة'); }, 4000);
+  setTimeout(() => {
+    if (state) return;
+    if (!anyConnected()) fail('تعذّر الاتصال بخادم اللعبة من شبكتك. جرّب واي فاي آخر أو بيانات الهاتف ثم أعد المحاولة.');
+    else fail('الغرفة غير موجودة أو المضيف غير متصل. اطلب من المضيف فتح اللعبة وإرسال رابط جديد.');
+  }, 15000);
 }
-function pub(m){ if (client && client.connected) client.publish(base + '/act', JSON.stringify(Object.assign({}, m, {from:myId})), {qos:1}); }
+function pub(m){
+  const msg = JSON.stringify(Object.assign({}, m, {from:myId, aid: myId + ':' + (++aidN)}));
+  clients.forEach(c => { if (c.connected) c.publish(base + '/act', msg, {qos:1}); });
+}
 function send(m){ if (isHost) handle(myId, m); else pub(m); }
 function broadcast(){
   state.seq = (state.seq||0) + 1; lastBcast = Date.now();
   state.savedAt = Date.now();
   try { localStorage.setItem('rami-host-' + state.code, JSON.stringify(state)); } catch(e){}
-  if (client && client.connected && !verifying) client.publish(base + '/state', JSON.stringify(state), {qos:1, retain:true});
+  if (!verifying){ const msg = JSON.stringify(state); clients.forEach(c => { if (c.connected) c.publish(base + '/state', msg, {qos:1, retain:true}); }); }
   render();
 }
 // player side: heartbeat + watch for a dead host
 setInterval(() => {
-  if (!state || isHost || !client) return;
-  if (client.connected) pub({t:'hb'});
+  if (!state || isHost || !clients.length) return;
+  if (anyConnected()) pub({t:'hb'});
   const now = Date.now();
-  if (!client.connected || now - connectedAt < 5000) return;
+  if (!anyConnected() || !connectedAt || now - connectedAt < 5000) return;
   const elig = state.players.filter(p => !p.bot && !p.off && p.id !== state.hostId).map(p => p.id);
   const rank = elig.indexOf(myId);
   if (rank >= 0 && now - lastStateAt > 10000 + rank*6000) takeOver();
 }, 3000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) client.reconnect(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) clients.forEach(c => { if (!c.connected && c.reconnect) c.reconnect(); }); });
 
 // ---------- host logic ----------
 function P(id){ return state.players.find(p => p.id === id); }
@@ -566,7 +585,7 @@ function render(){
   $('#lobby').hidden = state.phase!=='lobby';
   if (state.phase==='lobby'){
     $('#code').textContent = state.code;
-    const url = location.origin + location.pathname + '?room=' + state.code + '&b=' + (state.broker||0);
+    const url = location.origin + location.pathname + '?room=' + state.code;
     $('#link').textContent = url;
     $('#share').onclick = () => window.Android && Android.share ? Android.share('تعال العب طمع معنا: ' + url) : navigator.share ? navigator.share({title:'طمع', text:'تعال العب معنا', url}).catch(()=>{}) : copy(url);
     $('#copy').onclick = () => copy(url);
@@ -714,7 +733,7 @@ setInterval(() => {
   const tm = $('#timer'), on = state && state.phase==='play' && !state.players.every(p=>p.bot||p.off);
   tm.style.display = on ? 'block' : 'none';
   if (on){ tm.style.top = (L.handTop - 14) + 'px'; tm.firstChild.style.transform = 'scaleX(' + Math.max(0, 1 - (Date.now()-turnLocal)/25000) + ')'; }
-  $('#net').hidden = !(state && client && !client.connected);
+  $('#net').hidden = !(state && clients.length && !anyConnected());
 }, 250);
 let lastDice = 0, diceTimer = null;
 function rollDice(){
